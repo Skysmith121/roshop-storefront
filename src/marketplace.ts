@@ -1,6 +1,6 @@
 import type { Env, AuthUser } from "./types";
 import { json, error, validUid, premiumSql } from "./security";
-import { CATEGORIES } from "./shops";
+import { CATEGORIES, publicCategory } from "./shops";
 import { currentTier, effectiveTiers, isPremium, getSettings } from "./loyalty";
 
 const esc = (s: string) => s.replace(/[\\%_]/g, m => "\\" + m);
@@ -16,7 +16,7 @@ const CARD = `SELECT s.uid,s.name,s.description,s.category,s.icon,s.accent,s.acc
 export function cardOut(r: any) {
   const premium = !!r.premium;
   return {
-    uid: r.uid, name: r.name, description: r.description, category: r.category, icon: r.icon, accent: r.accent,
+    uid: r.uid, name: r.name, description: r.description, category: publicCategory(r.category), icon: r.icon, accent: r.accent,
     acceptingOrders: !!r.accepting_orders, verified: !!r.verified, premium,
     completedOrders: r.completed_orders, productCount: r.product_count,
     logo: premium && r.logo_v ? `/media/shop/${r.uid}/logo?v=${encodeURIComponent(r.logo_v)}` : null,

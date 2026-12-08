@@ -25,6 +25,13 @@ export function h(tag, props, ...kids) {
   return el;
 }
 
+/** Only real nodes/strings belong in the DOM: null, undefined and false (from `cond && node`) must never render as text. */
+export const nodesOnly = list => list.flat(Infinity).filter(n => n != null && n !== false && n !== true);
+
+/** The only offerings the marketplace supports (must match CATEGORIES in src/shops.ts). */
+export const OFFERINGS = ["Robux via Plus", "In-Game Gifting"];
+export const offeringBadge = c => c && OFFERINGS.includes(c) ? h("span", { class: "badge " + (c === OFFERINGS[0] ? "offer-robux" : "offer-gift") }, c) : null;
+
 export const money = n => "₱" + (n / 100).toLocaleString("en-PH", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 export const pesosToMinor = v => Math.round(parseFloat(v) * 100);
 export const date = s => s ? new Date(s.replace(" ", "T") + "Z").toLocaleDateString(undefined, { year: "numeric", month: "short", day: "numeric" }) : "";
@@ -69,12 +76,13 @@ export function bannerEl(shop) {
 export const shopBadges = s => h("span", { class: "row" }, s.verified && verifiedBadge(), s.premium && premiumBadge());
 
 export function shopCard(s) {
+  const n = s.completedOrders, p = s.productCount;
   return h("article", { class: "card" }, bannerEl(s), h("div", { class: "body" }, logoEl(s),
     h("h3", {}, h("a", { href: `/shop/${s.uid}` }, s.name)),
-    h("div", { class: "row" }, h("span", { class: "badge" }, s.category), shopBadges(s)),
+    h("div", { class: "row" }, offeringBadge(s.category), shopBadges(s)),
     h("p", {}, s.description),
-    h("div", { class: "meta" }, h("span", {}, `${s.completedOrders} completed order${s.completedOrders === 1 ? "" : "s"}`), h("span", {}, `${s.productCount} product${s.productCount === 1 ? "" : "s"}`)),
-    h("span", { class: "button sm ghost", "aria-hidden": "true" }, "Visit shop")));
+    h("p", { class: "meta" }, h("span", {}, `${n} completed order${n === 1 ? "" : "s"}`), h("span", {}, `${p} product${p === 1 ? "" : "s"}`)),
+    h("span", { class: "visit", "aria-hidden": "true" }, "View shop")));
 }
 
 /* ---- forms ----

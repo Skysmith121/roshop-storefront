@@ -1,12 +1,14 @@
-import { state, api, h, money, date, label, ICON, toast, loading, empty, errorPanel, go, verifiedBadge, premiumBadge, officialBadge, statusBadge, logoEl, bannerEl, shopBadges, shopCard, form, say, secretPanel } from "./core.js";
+import { state, api, h, money, date, label, ICON, nodesOnly, offeringBadge, toast, loading, empty, errorPanel, go, verifiedBadge, premiumBadge, officialBadge, statusBadge, logoEl, bannerEl, shopBadges, shopCard, form, say, secretPanel } from "./core.js";
 import { dashboardPage, ownerPage } from "./dashboard.js";
 import { cart, mountCheckout, buildGroup, cartPage } from "./checkout.js";
 import { mountWidget, helpPage } from "./assistant/core/index.js";
 import { STEPS, CATS as ASSIST_CATS, validateAnswer } from "./assistant/applications/steps.js";
 
 const app = document.querySelector("#app");
-const CATS = ["Gaming", "Digital Goods", "Fashion", "Food & Drinks", "Electronics", "Services", "Art & Collectibles", "Home & Living", "Other"];
-const show = (...nodes) => { app.replaceChildren(...nodes); };
+// Single source of truth for offerings: the same list the application assistant uses (Robux via Plus, In-Game Gifting).
+const CATS = ASSIST_CATS;
+// nodesOnly drops null / undefined / false, which replaceChildren would otherwise print as the literal words "null" and "false".
+const show = (...nodes) => { app.replaceChildren(...nodesOnly(nodes)); };
 const nextParam = () => new URLSearchParams(location.search).get("next");
 const safeNext = p => (p && /^\/[^/\\]/.test(p) ? p : "/");
 
@@ -14,7 +16,7 @@ const safeNext = p => (p && /^\/[^/\\]/.test(p) ? p : "/");
 function renderNav() {
   const nav = document.querySelector("#nav"), me = state.me, path = location.pathname;
   const link = (href, text) => h("a", { href, "aria-current": path === href || (href !== "/" && path.startsWith(href)) ? "page" : null }, text);
-  nav.replaceChildren(link("/", "Marketplace"),
+  nav.replaceChildren(...nodesOnly([link("/", "Marketplace"),
     me && me.role !== "platform_owner" && link("/dashboard", me.role === "shop_owner" ? "My shops" : "Sell on StoreFront"),
     !me && link("/apply", "Sell on StoreFront"),
     me && link("/orders", "My orders"),
@@ -22,7 +24,7 @@ function renderNav() {
     link("/help", "Help"),
     me?.role === "platform_owner" && link("/owner", "Owner panel"),
     me ? link("/account", me.username) : link("/login", "Log in"),
-    !me && h("a", { href: "/register" }, "Sign up"));
+    !me && h("a", { href: "/register", class: "cta" }, "Sign up")]));
   nav.classList.remove("open"); document.querySelector("#menu-btn").setAttribute("aria-expanded", "false");
 }
 document.querySelector("#menu-btn").addEventListener("click", e => { const open = document.querySelector("#nav").classList.toggle("open"); e.currentTarget.setAttribute("aria-expanded", String(open)); });
@@ -62,9 +64,10 @@ function needLogin() {
 /* ---------- marketplace ---------- */
 async function home() {
   let q = "", category = "", sort = "popular", page = 1;
-  const grid = h("div", { class: "shops" }), more = h("button", { class: "button ghost", hidden: true }, "Show more shops"), status = h("div", { "aria-live": "polite" });
-  const chips = h("div", { class: "chips", role: "group", "aria-label": "Categories" });
-  const stats = h("p", { class: "muted" });
+  const grid = h("div", { class: "shops" }), more = h("button", { class: "button ghost", type: "button", hidden: true }, "Show more shops"), status = h("div", { "aria-live": "polite" });
+  const chips = h("div", { class: "chips", role: "group", "aria-label": "Offerings" });
+  const stats = h("p", { class: "stats-line" });
+  const heading = h("h2", { id: "shops-h", tabindex: "-1" }, "Shops");
   async function load(reset) {
     if (reset) { page = 1; grid.replaceChildren(); }
     status.replaceChildren(loading()); more.hidden = true;
@@ -73,19 +76,35 @@ async function home() {
       const r = await api("/api/marketplace/shops?" + p);
       status.replaceChildren();
       grid.append(...r.shops.map(shopCard));
-      if (!grid.children.length) status.replaceChildren(empty(q || category ? "No shops match your search. Try different words or another category." : "No shops are open yet. Check back soon."));
+      if (!grid.children.length) status.replaceChildren(empty(q || category ? "No shops match yet. Try different words or the other offering." : "No shops are open yet. Check back soon."));
       more.hidden = !r.hasMore;
     } catch (e) { status.replaceChildren(errorPanel(e, () => load(false))); }
   }
-  const drawChips = () => chips.replaceChildren(...["", ...CATS].map(c => h("button", { class: "chip", type: "button", "aria-pressed": String(category === c), onclick: () => { category = c; drawChips(); load(true); } }, c || "All")));
+  const drawChips = () => chips.replaceChildren(...["", ...CATS].map(c => h("button", { class: "chip", type: "button", "aria-pressed": String(category === c), onclick: () => { category = c; drawChips(); load(true); } }, c || "All offerings")));
   drawChips(); more.onclick = () => { page++; load(false); };
-  const search = h("form", { class: "row", role: "search", onsubmit: e => { e.preventDefault(); q = e.currentTarget.q.value.trim(); load(true); } },
+  const search = h("form", { class: "search", role: "search", onsubmit: e => { e.preventDefault(); q = e.currentTarget.q.value.trim(); load(true); } },
     h("input", { name: "q", type: "search", placeholder: "Search shops", "aria-label": "Search shops", maxlength: "60", class: "grow" }),
     h("select", { "aria-label": "Sort shops", onchange: e => { sort = e.target.value; load(true); } }, h("option", { value: "popular" }, "Most completed orders"), h("option", { value: "new" }, "Newest")),
     h("button", { class: "button", type: "submit" }, "Search"));
-  show(h("section", { class: "hero" }, h("p", { class: "eyebrow" }, "The independent marketplace"), h("h1", {}, "Discover independent shops."), h("p", { class: "muted" }, "Browse shops run by real sellers. Each shop has its own products, prices and rewards."), stats),
-    h("section", { "aria-labelledby": "mk" }, h("h2", { id: "mk" }, "Shops"), h("div", { class: "filters" }, search, chips), grid, status, h("div", { class: "row" }, more)));
-  api("/api/marketplace/stats").then(s => { stats.textContent = `${s.shops} open shop${s.shops === 1 ? "" : "s"} · ${s.completedOrders} completed orders`; }).catch(() => {});
+  const offer = (c, cls, text) => h("button", { class: "offer " + cls, type: "button", onclick: () => { category = c; drawChips(); load(true); heading.scrollIntoView(); heading.focus({ preventScroll: true }); } },
+    h("h2", {}, c), h("p", {}, text), h("span", { class: "go" }, "Browse shops"));
+  const sell = !state.me || state.me.role !== "platform_owner";
+  show(h("section", { class: "hero", "aria-labelledby": "hero-h" },
+      h("div", { class: "hero-copy" }, h("h1", { id: "hero-h" }, "Find a shop for Robux via Plus or In-Game Gifting."),
+        h("p", { class: "lead" }, "RoShop StoreFront lists independent shops, each with its own profile, prices and a visible record of completed orders."),
+        h("div", { class: "hero-actions" }, h("a", { class: "button lg", href: "#shops" }, "Browse shops"), sell && h("a", { class: "button ghost lg", href: "/apply" }, "Sell on StoreFront")), stats),
+      h("div", { class: "offers" },
+        offer(CATS[0], "robux", "Compare shops that sell Robux via Plus, each with its own prices and order history."),
+        offer(CATS[1], "gift", "Shops that send gifts to you inside the game. Check each listing before you order."))),
+    h("section", { class: "section", id: "shops", "aria-labelledby": "shops-h" }, heading, h("div", { class: "filters" }, search, chips), grid, status, h("div", { class: "row" }, more)),
+    h("section", { class: "section", "aria-labelledby": "how-h" }, h("h2", { id: "how-h" }, "How ordering works"),
+      h("ol", { class: "steps" },
+        h("li", {}, h("div", {}, h("b", {}, "Choose an offering"), h("span", {}, "Pick Robux via Plus or In-Game Gifting."))),
+        h("li", {}, h("div", {}, h("b", {}, "Compare shops"), h("span", {}, "Check each shop’s profile, badges and completed orders, then add listings to your cart."))),
+        h("li", {}, h("div", {}, h("b", {}, "Order and pay"), h("span", {}, "Follow the shop’s payment instructions, then follow your order under My orders."))))),
+    sell && h("section", { class: "band section", "aria-labelledby": "sell-h" }, h("div", {}, h("h2", { id: "sell-h" }, "Run a shop?"), h("p", {}, "Apply to sell Robux via Plus or In-Game Gifting. Every application is reviewed before a shop goes public.")),
+      h("a", { class: "button", href: "/apply" }, "Apply to sell")));
+  api("/api/marketplace/stats").then(s => { stats.textContent = `${s.shops} open shop${s.shops === 1 ? "" : "s"} · ${s.completedOrders} completed order${s.completedOrders === 1 ? "" : "s"}`; }).catch(() => {});
   await load(true);
 }
 
@@ -117,7 +136,7 @@ async function shopPage(uid) {
     state.me && !r.isOwner && h("a", { class: "small muted", href: `/help?report=product:${p.id}` }, "Report this product"));
   const loy = r.loyalty;
   show(h("a", { href: "/" }, "← All shops"),
-    h("div", { class: "hdr" }, bannerEl(s), h("div", { class: "body" }, logoEl(s), h("h1", {}, s.name), h("div", { class: "row" }, h("span", { class: "badge" }, s.category), shopBadges(s), h("a", { class: "badge", href: `/profile/${s.uid}` }, "Profile " + s.uid), state.me && !r.isOwner && h("a", { class: "badge", href: `/help?report=shop:${s.uid}` }, "Report shop")), h("p", { class: "muted" }, s.description),
+    h("div", { class: "hdr" }, bannerEl(s), h("div", { class: "body" }, logoEl(s), h("h1", {}, s.name), h("div", { class: "row" }, offeringBadge(s.category), shopBadges(s), h("a", { class: "badge", href: `/profile/${s.uid}` }, "Profile " + s.uid), state.me && !r.isOwner && h("a", { class: "badge", href: `/help?report=shop:${s.uid}` }, "Report shop")), h("p", { class: "muted" }, s.description),
       h("p", { class: "meta" }, `${s.completedOrders} completed orders`), r.isOwner && h("a", { class: "button sm ghost", href: "/dashboard" }, "Manage this shop"))),
     !s.acceptingOrders && h("div", { class: "notice section" }, "This shop is not accepting orders right now."),
     r.discounts.length ? h("section", { class: "section" }, h("h2", {}, "Offers"), h("div", { class: "row" }, r.discounts.map(d => h("span", { class: "badge ok" }, `${d.label}: ${d.kind === "percent" ? d.amount + "% off" : money(d.amount) + " off"}${d.minPurchaseMinor ? ` (min ${money(d.minPurchaseMinor)})` : ""}`)))) : null,
@@ -133,7 +152,7 @@ async function shopPage(uid) {
 /* ---------- profiles ---------- */
 async function profilePage(rest) {
   const p = await api("/api/profiles/" + rest);
-  if (p.official) return show(h("div", { class: "section stack narrow" }, h("div", { class: "panel" }, h("div", { class: "logo" }, "RS"), h("h1", {}, "RoShop ", officialBadge()), h("p", { class: "muted" }, p.description))));
+  if (p.official) return show(h("div", { class: "section stack narrow" }, h("div", { class: "panel" }, h("h1", {}, "RoShop ", officialBadge()), h("p", { class: "muted" }, p.description))));
   show(h("div", { class: "section stack narrow" }, h("div", { class: "panel" }, h("h1", {}, p.displayName), h("div", { class: "row" }, p.verified && verifiedBadge(), p.premium && premiumBadge(), h("span", { class: "badge" }, p.uid)),
     p.description && h("p", { class: "muted" }, p.description), p.shop && h("a", { class: "button", href: p.shop.shopUrl }, "Visit shop"))));
 }
@@ -141,7 +160,7 @@ async function profilePage(rest) {
 /* ---------- auth ---------- */
 async function loginPage() {
   if (state.me) return go("/account", true);
-  show(h("div", { class: "section stack narrow" }, h("h1", {}, "Log in"),
+  show(h("div", { class: "section stack narrow" }, h("h1", {}, "Log in"), h("p", { class: "muted" }, "Welcome back. Enter your username and password."),
     form([{ name: "username", label: "Username", required: true, attrs: { autocomplete: "username", autocapitalize: "none" } }, { name: "password", label: "Password", type: "password", required: true, attrs: { autocomplete: "current-password" } }], "Log in",
       async (d, msg) => { await api("/api/auth/login", { method: "POST", body: d }); await loadMe(); go(safeNext(nextParam()), true); }),
     h("p", { class: "muted" }, h("a", { href: "/recover" }, "Forgot your password?"), " · ", h("a", { href: "/register" }, "Create an account"))));
@@ -154,13 +173,13 @@ async function registerPage() {
       const r = await api("/api/auth/register", { method: "POST", body: d }); await loadMe(); renderNav();
       show(h("div", { class: "section stack" }, secretPanel("Your recovery PIN", r.recoveryPin, `Write this PIN down now. It is the only way to reset your password and it will never be shown again. Your public profile ID is ${r.uid}.`, () => go(safeNext(nextParam()), true))));
     });
-  show(h("div", { class: "section stack narrow" }, h("h1", {}, "Create your account"), f, h("p", { class: "muted" }, "Already registered? ", h("a", { href: "/login" }, "Log in"))));
+  show(h("div", { class: "section stack narrow" }, h("h1", {}, "Create your account"), h("p", { class: "muted" }, "Order from shops, follow your orders and apply to open a shop."), f, h("p", { class: "muted" }, "Already registered? ", h("a", { href: "/login" }, "Log in"))));
 }
 async function recoverPage() {
   const f = form([{ name: "username", label: "Username", required: true }, { name: "recoveryPin", label: "Recovery PIN", required: true, attrs: { inputmode: "numeric", placeholder: "XXXX-XXXX", maxlength: "9", autocomplete: "off" } },
     { name: "newPassword", label: "New password", type: "password", required: true, hint: "At least 8 characters", attrs: { autocomplete: "new-password", minlength: "8" } }], "Reset password",
     async d => { const r = await api("/api/auth/recover", { method: "POST", body: d }); show(h("div", { class: "section stack" }, secretPanel("Password reset — save your new PIN", r.recoveryPin, "Your old PIN no longer works. Store this new one safely; it will not be shown again.", () => go("/login", true)))); });
-  show(h("div", { class: "section stack narrow" }, h("h1", {}, "Reset password"), f));
+  show(h("div", { class: "section stack narrow" }, h("h1", {}, "Reset password"), h("p", { class: "muted" }, "Enter your username, the recovery PIN you saved at sign-up and a new password."), f));
 }
 async function setupPage() {
   const st = await api("/api/setup/status");
@@ -251,7 +270,29 @@ async function ordersPage() {
   show(h("div", { class: "section stack" }, h("h1", {}, "My orders"), orders.length ? orders.map(item) : empty("You have not placed any orders yet.")));
 }
 
+/* ---------- display settings: text size (Small / Default / Large / Extra Large) and theme, with reset ---------- */
+function mountA11y() {
+  const slot = document.querySelector("#a11y"); if (!slot || !window.rsPrefs) return;
+  const SIZES = [["small", "Small"], ["default", "Default"], ["large", "Large"], ["xlarge", "Extra Large"]];
+  const THEMES = [["system", "Match device"], ["dark", "Dark"], ["light", "Light"], ["contrast", "High contrast"]];
+  const live = h("p", { class: "muted small", role: "status", "aria-live": "polite" });
+  const group = (legend, name, list, current, onPick) => h("fieldset", {}, h("legend", {}, legend),
+    list.map(([v, t]) => h("label", {}, h("input", { type: "radio", name, value: v, checked: current === v, onchange: () => { onPick(v); live.textContent = legend + " set to " + t + "."; } }), t)));
+  const sizes = group("Text size", "text-size", SIZES, window.rsPrefs.get(), v => window.rsPrefs.set(v));
+  const themes = group("Theme", "theme", THEMES, window.rsPrefs.getTheme(), v => window.rsPrefs.setTheme(v));
+  const sync = () => { sizes.querySelectorAll("input").forEach(i => { i.checked = i.value === window.rsPrefs.get(); }); themes.querySelectorAll("input").forEach(i => { i.checked = i.value === window.rsPrefs.getTheme(); }); };
+  const panel = h("div", { class: "a11y-panel", id: "a11y-panel", role: "group", "aria-label": "Display settings", hidden: true }, themes, sizes,
+    h("button", { class: "button ghost sm", type: "button", onclick: () => { window.rsPrefs.reset(); sync(); live.textContent = "Text size and theme reset to default."; } }, "Reset to default"), live);
+  const btn = h("button", { class: "a11y-btn", type: "button", "aria-label": "Display settings: theme and text size", "aria-expanded": "false", "aria-controls": "a11y-panel" }, h("span", { "aria-hidden": "true" }, "Aa"));
+  const setOpen = open => { panel.hidden = !open; btn.setAttribute("aria-expanded", String(open)); if (!open) live.textContent = ""; };
+  btn.addEventListener("click", () => setOpen(panel.hidden));
+  slot.addEventListener("keydown", e => { if (e.key === "Escape" && !panel.hidden) { setOpen(false); btn.focus(); } });
+  document.addEventListener("click", e => { if (!panel.hidden && !slot.contains(e.target)) setOpen(false); });
+  slot.append(btn, panel);
+}
+
 /* ---------- boot ---------- */
+mountA11y();
 await loadMe();
 mountWidget();
 state.render();

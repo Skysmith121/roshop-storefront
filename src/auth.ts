@@ -1,5 +1,5 @@
 import type { Env } from "./types";
-import { json, error, id, makeUid, makePin, normalizePin, passwordHash, verifyPassword, dummyVerify, digest, createSession, clearSessionCookie, getCookie,
+import { json, error, id, makeUid, makePin, normalizePin, passwordHash, verifyPassword, upgradePasswordHash, dummyVerify, digest, createSession, clearSessionCookie, getCookie,
   validUsername, validPassword, audit, rateLimit, clientKey, assertSameOrigin, looksLikeBot, readJson, cooldownRemaining, recordFailure, clearFailures } from "./security";
 
 const wait = (s: number) => error(`Too many attempts. Try again in ${s < 90 ? s + " seconds" : Math.ceil(s / 60) + " minutes"}.`, 429);
@@ -15,8 +15,7 @@ export async function register(request: Request, env: Env) {
   const username = body.username.trim();
   const accountId = id("acc_");
   const pin = makePin();
-  const pHash = await passwordHash(body.password);
-  const pinHash = await passwordHash(pin.raw);
+  const [pHash, pinHash] = await Promise.all([passwordHash(body.password), passwordHash(pin.raw)]);
   let uid = "";
   for (let attempt = 0; attempt < 4; attempt++) {
     uid = makeUid();
@@ -34,7 +33,7 @@ export async function register(request: Request, env: Env) {
   }
   await audit(env, accountId, "account.register", "account", accountId);
   const cookie = await createSession(env, accountId);
-  // The recovery PIN is returned exactly once; only its Argon2id hash is stored.
+  // The recovery PIN is returned exactly once; only its PBKDF2 hash is stored.
   return json({ ok: true, uid, recoveryPin: pin.display }, 201, { "set-cookie": cookie });
 }
 
@@ -57,6 +56,7 @@ export async function login(request: Request, env: Env) {
     return error("Invalid username or password.", 401);
   }
   await clearFailures(env, key);
+  await upgradePasswordHash(env, row.id, row.password_hash, body.password);   // legacy Argon2id -> PBKDF2, no effect on login if it fails
   const cookie = await createSession(env, row.id);
   await audit(env, row.id, "account.login", "account", row.id);
   return json({ ok: true }, 200, { "set-cookie": cookie });
@@ -90,8 +90,7 @@ export async function recover(request: Request, env: Env) {
   }
   await clearFailures(env, key);
   const newPin = makePin();
-  const newHash = await passwordHash(body.newPassword);
-  const newPinHash = await passwordHash(newPin.raw);
+  const [newHash, newPinHash] = await Promise.all([passwordHash(body.newPassword), passwordHash(newPin.raw)]);
   await env.DB.batch([
     env.DB.prepare("UPDATE accounts SET password_hash=?,recovery_pin_hash=?,updated_at=datetime('now') WHERE id=?").bind(newHash, newPinHash, row.id),
     env.DB.prepare("DELETE FROM sessions WHERE account_id=?").bind(row.id)

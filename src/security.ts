@@ -1,4 +1,3 @@
-import { argon2id, argon2Verify } from "argon2-wasm-edge";
 import type { AuthUser, Env } from "./types";
 
 /* ---------- responses ---------- */
@@ -58,22 +57,67 @@ export function safeEqual(a: string, b: string) {
   return diff === 0;
 }
 
-/* ---------- Argon2id ---------- */
+/* ---------- Password hashing: PBKDF2-HMAC-SHA-256 (native Web Crypto) ----------
+   Stored format: pbkdf2-sha256$<iterations>$<salt base64url, 16 bytes>$<hash base64url, 32 bytes>
+   Legacy accounts hold Argon2id strings ("$argon2id$..."). They are still verified (the old library is loaded
+   only on demand) and are re-hashed to PBKDF2 on the next successful login. */
+export const PBKDF2_ITERATIONS = 600000;
+const PBKDF2_PREFIX = "pbkdf2-sha256";
+const b64u = (u: Uint8Array) => btoa(String.fromCharCode(...u)).replaceAll("+", "-").replaceAll("/", "_").replace(/=+$/, "");
+const unb64u = (s: string) => Uint8Array.from(atob(s.replaceAll("-", "+").replaceAll("_", "/")), c => c.charCodeAt(0));
+
+async function pbkdf2(secret: string, salt: Uint8Array, iterations: number) {
+  try {
+    const key = await crypto.subtle.importKey("raw", new TextEncoder().encode(secret), "PBKDF2", false, ["deriveBits"]);
+    return new Uint8Array(await crypto.subtle.deriveBits({ name: "PBKDF2", hash: "SHA-256", salt, iterations }, key, 256));
+  } catch (e) {
+    console.error("PBKDF2 failed", (e as Error)?.name, (e as Error)?.message);   // surfaces runtime limits in the Worker logs
+    throw e;
+  }
+}
+function equalBytes(a: Uint8Array, b: Uint8Array) {
+  let diff = a.length ^ b.length;
+  for (let i = 0; i < Math.max(a.length, b.length); i++) diff |= (a[i] ?? 0) ^ (b[i] ?? 0);
+  return diff === 0;
+}
 export async function passwordHash(secret: string) {
-  return await argon2id({
-    password: secret,
-    salt: crypto.getRandomValues(new Uint8Array(16)),
-    parallelism: 1, iterations: 2, memorySize: 19456, hashLength: 32, outputType: "encoded"
-  });
+  const salt = crypto.getRandomValues(new Uint8Array(16));
+  const hash = await pbkdf2(secret, salt, PBKDF2_ITERATIONS);
+  return `${PBKDF2_PREFIX}$${PBKDF2_ITERATIONS}$${b64u(salt)}$${b64u(hash)}`;
 }
 export async function verifyPassword(secret: string, encoded: string) {
-  try { return await argon2Verify({ password: secret, hash: encoded }); } catch { return false; }
+  try {
+    if (typeof encoded !== "string") return false;
+    if (encoded.startsWith(PBKDF2_PREFIX + "$")) {
+      const [, it, salt, hash] = encoded.split("$");
+      const iterations = Number(it), saltBytes = unb64u(salt ?? ""), expected = unb64u(hash ?? "");
+      if (!Number.isInteger(iterations) || iterations < 100000 || iterations > 2000000 || saltBytes.length !== 16 || expected.length !== 32) return false;
+      return equalBytes(await pbkdf2(secret, saltBytes, iterations), expected);
+    }
+    if (encoded.startsWith("$argon2id$")) {
+      const { argon2Verify } = await import("argon2-wasm-edge");
+      return await argon2Verify({ password: secret, hash: encoded });
+    }
+    return false;
+  } catch (e) { console.error("Password verification failed", String(e)); return false; }
 }
-let dummyHash: Promise<string> | null = null;
+/** True when a stored hash is not the current PBKDF2 format (legacy Argon2id, or fewer iterations than today's setting). */
+export function needsRehash(encoded: string) {
+  if (typeof encoded !== "string" || !encoded.startsWith(PBKDF2_PREFIX + "$")) return true;
+  return Number(encoded.split("$")[1]) < PBKDF2_ITERATIONS;
+}
+/** After a successful login, replace a legacy hash. Compare-and-swap on the old hash, so a concurrent change (e.g. recovery) is never overwritten. Never blocks login. */
+export async function upgradePasswordHash(env: Env, accountId: string, oldHash: string, secret: string) {
+  if (!needsRehash(oldHash)) return;
+  try {
+    const fresh = await passwordHash(secret);
+    await env.DB.prepare("UPDATE accounts SET password_hash=? WHERE id=? AND password_hash=?").bind(fresh, accountId, oldHash).run();
+  } catch (e) { console.error("Hash upgrade skipped", String(e)); }
+}
+const DUMMY_SALT = new Uint8Array(16);
 /** Burns the same CPU as a real check so unknown usernames are not distinguishable by timing. */
 export async function dummyVerify(secret: string) {
-  dummyHash ??= passwordHash("storefront-dummy-secret");
-  await verifyPassword(secret, await dummyHash);
+  await pbkdf2(secret, DUMMY_SALT, PBKDF2_ITERATIONS);
   return false;
 }
 

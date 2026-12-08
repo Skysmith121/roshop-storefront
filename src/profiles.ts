@@ -1,4 +1,5 @@
 import type { Env } from "./types";
+import { publicCategory } from "./shops";
 import { json, error, validUid, premiumSql } from "./security";
 
 /** JSON for /profile/RoShop, /profile/<UID> and /profile/premium/<UID>. The page itself is rendered by the front end. */
@@ -18,7 +19,7 @@ export async function getProfile(env: Env, rest: string) {
     const s = await env.DB.prepare(`SELECT s.status,s.category,s.icon,s.accent,${premiumSql("s")} AS premium FROM shops s WHERE s.id=?`).bind(p.entity_id).first<any>();
     if (!s || s.status !== "active") return error("Profile not found.", 404);
     premiumActive = !!s.premium;
-    shopInfo = { category: s.category, icon: s.icon, accent: s.accent, shopUrl: `/shop/${p.uid}` };
+    shopInfo = { category: publicCategory(s.category), icon: s.icon, accent: s.accent, shopUrl: `/shop/${p.uid}` };
   } else {
     // The platform owner account is never publicly visible; it is stored with visibility 'private'.
     const a = await env.DB.prepare("SELECT role,status FROM accounts WHERE id=?").bind(p.entity_id).first<any>();

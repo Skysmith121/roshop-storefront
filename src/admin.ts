@@ -13,14 +13,29 @@ export async function bootstrapOwner(request: Request, env: Env) {
   const count = await env.DB.prepare("SELECT COUNT(*) AS n FROM accounts WHERE role='platform_owner'").first<{ n: number }>();
   if ((count?.n || 0) > 0) return error("Platform Owner has already been initialized.", 409);
   if (!validUsername(b.username) || typeof b.password !== "string" || b.password.length < 12 || b.password.length > 128) return error("Choose a username (3-24 letters, numbers, underscores) and a password of at least 12 characters.");
+
+  const username = b.username.trim();
   const accountId = id("acc_"), uid = makeUid(), pin = makePin();
-  await env.DB.batch([
-    env.DB.prepare("INSERT INTO accounts(id,uid,username,password_hash,recovery_pin_hash,role) VALUES(?,?,?,?,?,'platform_owner')").bind(accountId, uid, b.username, await passwordHash(b.password), await passwordHash(pin.raw)),
-    // Private: the Platform Owner identity never appears on any public page.
-    env.DB.prepare("INSERT INTO profiles(uid,entity_type,entity_id,display_name,visibility) VALUES(?,'account',?,?,'private')").bind(uid, accountId, "Platform Owner")
-  ]);
-  await audit(env, accountId, "platform.bootstrap", "account", accountId);
-  return json({ ok: true, recoveryPin: pin.display }, 201, { "set-cookie": await createSession(env, accountId) });
+  const [pHash, pinHash] = await Promise.all([passwordHash(b.password), passwordHash(pin.raw)]);
+  try {
+    // Both inserts run in one D1 transaction. The WHERE NOT EXISTS guard makes "first owner only" atomic,
+    // so two simultaneous setup requests can never create two Platform Owners.
+    const [created] = await env.DB.batch([
+      env.DB.prepare("INSERT INTO accounts(id,uid,username,password_hash,recovery_pin_hash,role) SELECT ?,?,?,?,?,'platform_owner' WHERE NOT EXISTS (SELECT 1 FROM accounts WHERE role='platform_owner')").bind(accountId, uid, username, pHash, pinHash),
+      // Private: the Platform Owner identity never appears on any public page. Only inserted if the account above was.
+      env.DB.prepare("INSERT INTO profiles(uid,entity_type,entity_id,display_name,visibility) SELECT ?,'account',?,?,'private' WHERE EXISTS (SELECT 1 FROM accounts WHERE id=?)").bind(uid, accountId, "Platform Owner", accountId)
+    ]);
+    if (!created.meta.changes) return error("Platform Owner has already been initialized.", 409);
+  } catch (e) {
+    const taken = await env.DB.prepare("SELECT 1 AS x FROM accounts WHERE username=? COLLATE NOCASE").bind(username).first();
+    if (taken) return error("That username is already in use. Choose another.", 409);
+    throw e;   // genuine database failure: logged by the top-level handler
+  }
+  // The owner exists from here on. Audit and session problems must not hide the recovery PIN or make a retry impossible.
+  try { await audit(env, accountId, "platform.bootstrap", "account", accountId); } catch (e) { console.error("Bootstrap audit failed", String(e)); }
+  let cookie: string | null = null;
+  try { cookie = await createSession(env, accountId); } catch (e) { console.error("Bootstrap session failed", String(e)); }
+  return json({ ok: true, recoveryPin: pin.display, signedIn: !!cookie }, 201, cookie ? { "set-cookie": cookie } : {});
 }
 
 export async function overview(env: Env) {

@@ -3,7 +3,10 @@ import { json, error, id, makeUid, makeRef, audit, premiumSql, readJson, cleanTe
 import { imageInfo } from "./images";
 import { ICONS, COLORS, getSettings, effectiveTiers, tierFor, isPremium } from "./loyalty";
 
-export const CATEGORIES = ["Gaming", "Digital Goods", "Fashion", "Food & Drinks", "Electronics", "Services", "Art & Collectibles", "Home & Living", "Other"];
+/** The only offerings the marketplace supports. */
+export const CATEGORIES = ["Robux via Plus", "In-Game Gifting"];
+/** Shops created before this restriction may still carry an old category; public views hide it until the owner picks a supported one. */
+export const publicCategory = (c: unknown) => (typeof c === "string" && CATEGORIES.includes(c) ? c : "");
 const OPEN = ["pending_approval", "under_review", "requires_changes"];
 
 /* ================= Applications ================= */
