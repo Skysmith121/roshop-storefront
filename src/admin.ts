@@ -1,41 +1,50 @@
 import type { Env, AuthUser } from "./types";
-import { json, error, id, makeUid, makePin, passwordHash, validUsername, audit, safeEqual, readJson, premiumSql, rateLimit, clientKey, assertSameOrigin, looksLikeBot, cleanText, createSession } from "./security";
+import { json, error, id, makePin, randomToken, passwordHash, OFFICIAL_USERNAME, OFFICIAL_UID, OFFICIAL_NAME, audit, safeEqual, readJson, premiumSql, rateLimit, clientKey, assertSameOrigin, looksLikeBot, cleanText, createSession } from "./security";
 
-/** Browser-driven one-time setup: POST from the /setup page with the BOOTSTRAP_SECRET. Works only while no Platform Owner exists. */
+/** Browser-driven one-time setup: POST from the /setup page with the BOOTSTRAP_SECRET (x-bootstrap-secret header). Works only while no Platform Owner exists.
+    The secret only AUTHORIZES creation of the official account (RoShop_Official, profile "Official"). It is never stored and never a login credential:
+    the account is created with a random unusable password, and the owner sets a real password with the one-time recovery PIN (Reset password page). */
 export async function bootstrapOwner(request: Request, env: Env) {
   if (!assertSameOrigin(request)) return error("Invalid request origin.", 403);
-  if (!env.BOOTSTRAP_SECRET) return error("Setup is not configured.", 503);
-  if (!await rateLimit(env, clientKey(request, "bootstrap"), 5, 3600)) return error("Please try again later.", 429);
+  if (!env.BOOTSTRAP_SECRET) return error("Setup is not configured. Add a BOOTSTRAP_SECRET to the Worker.", 503);
+  if (!await rateLimit(env, clientKey(request, "bootstrap"), 5, 3600)) return error("Too many setup attempts. Please wait a while and try again.", 429);
   const b = await readJson(request);
-  if (!b || looksLikeBot(b, 1000)) return error("Not authorized.", 403);
+  if (!b || looksLikeBot(b, 1000)) return error("The setup form could not be verified. Reload the page and try again.", 400);
   const supplied = request.headers.get("x-bootstrap-secret") || "";
-  if (!supplied || !safeEqual(supplied, env.BOOTSTRAP_SECRET)) return error("Not authorized.", 403);
+  if (!supplied || !safeEqual(supplied, env.BOOTSTRAP_SECRET)) return error("Incorrect setup secret.", 403);
   const count = await env.DB.prepare("SELECT COUNT(*) AS n FROM accounts WHERE role='platform_owner'").first<{ n: number }>();
   if ((count?.n || 0) > 0) return error("Platform Owner has already been initialized.", 409);
-  if (!validUsername(b.username) || typeof b.password !== "string" || b.password.length < 12 || b.password.length > 128) return error("Choose a username (3-24 letters, numbers, underscores) and a password of at least 12 characters.");
+  const squatter = await env.DB.prepare("SELECT 1 AS x FROM accounts WHERE username=? COLLATE NOCASE OR uid=? COLLATE NOCASE").bind(OFFICIAL_USERNAME, OFFICIAL_UID).first();
+  if (squatter) return error("The reserved official username is already in use by another account. Remove that account from the database and retry.", 409);
 
-  const username = b.username.trim();
-  const accountId = id("acc_"), uid = makeUid(), pin = makePin();
-  const [pHash, pinHash] = await Promise.all([passwordHash(b.password), passwordHash(pin.raw)]);
+  const accountId = id("acc_"), pin = makePin();
+  let pHash: string, pinHash: string;
   try {
-    // Both inserts run in one D1 transaction. The WHERE NOT EXISTS guard makes "first owner only" atomic,
-    // so two simultaneous setup requests can never create two Platform Owners.
+    // The login password is random and never revealed; the owner chooses one afterwards using the recovery PIN.
+    [pHash, pinHash] = await Promise.all([passwordHash(randomToken(32)), passwordHash(pin.raw)]);
+  } catch (e) {
+    console.error("Bootstrap hashing failed", String(e));
+    return error("Setup could not secure the account on this server. Check the Worker logs and try again.", 500);
+  }
+  try {
+    // Both inserts run in one D1 transaction. The WHERE NOT EXISTS guard makes "first owner only" atomic.
+    // The profile is the official public identity: uid "Official", display name "RoShop".
     const [created] = await env.DB.batch([
-      env.DB.prepare("INSERT INTO accounts(id,uid,username,password_hash,recovery_pin_hash,role) SELECT ?,?,?,?,?,'platform_owner' WHERE NOT EXISTS (SELECT 1 FROM accounts WHERE role='platform_owner')").bind(accountId, uid, username, pHash, pinHash),
-      // Private: the Platform Owner identity never appears on any public page. Only inserted if the account above was.
-      env.DB.prepare("INSERT INTO profiles(uid,entity_type,entity_id,display_name,visibility) SELECT ?,'account',?,?,'private' WHERE EXISTS (SELECT 1 FROM accounts WHERE id=?)").bind(uid, accountId, "Platform Owner", accountId)
+      env.DB.prepare("INSERT INTO accounts(id,uid,username,password_hash,recovery_pin_hash,role) SELECT ?,?,?,?,?,'platform_owner' WHERE NOT EXISTS (SELECT 1 FROM accounts WHERE role='platform_owner')").bind(accountId, OFFICIAL_UID, OFFICIAL_USERNAME, pHash, pinHash),
+      env.DB.prepare("INSERT INTO profiles(uid,entity_type,entity_id,display_name,description,visibility) SELECT ?,'account',?,?,?,'public' WHERE EXISTS (SELECT 1 FROM accounts WHERE id=?)").bind(OFFICIAL_UID, accountId, OFFICIAL_NAME, "The official RoShop StoreFront platform profile.", accountId)
     ]);
     if (!created.meta.changes) return error("Platform Owner has already been initialized.", 409);
   } catch (e) {
-    const taken = await env.DB.prepare("SELECT 1 AS x FROM accounts WHERE username=? COLLATE NOCASE").bind(username).first();
-    if (taken) return error("That username is already in use. Choose another.", 409);
-    throw e;   // genuine database failure: logged by the top-level handler
+    console.error("Bootstrap insert failed", String(e));
+    const taken = await env.DB.prepare("SELECT 1 AS x FROM accounts WHERE username=? COLLATE NOCASE OR uid=? COLLATE NOCASE").bind(OFFICIAL_USERNAME, OFFICIAL_UID).first();
+    if (taken) return error("The reserved official username is already in use. Setup cannot continue until it is cleared.", 409);
+    return error("The database rejected the setup. Make sure all migrations (including 0004) have been applied, then try again.", 500);
   }
   // The owner exists from here on. Audit and session problems must not hide the recovery PIN or make a retry impossible.
   try { await audit(env, accountId, "platform.bootstrap", "account", accountId); } catch (e) { console.error("Bootstrap audit failed", String(e)); }
   let cookie: string | null = null;
   try { cookie = await createSession(env, accountId); } catch (e) { console.error("Bootstrap session failed", String(e)); }
-  return json({ ok: true, recoveryPin: pin.display, signedIn: !!cookie }, 201, cookie ? { "set-cookie": cookie } : {});
+  return json({ ok: true, username: OFFICIAL_USERNAME, recoveryPin: pin.display, signedIn: !!cookie }, 201, cookie ? { "set-cookie": cookie } : {});
 }
 
 export async function overview(env: Env) {

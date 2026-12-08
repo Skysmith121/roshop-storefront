@@ -1,4 +1,4 @@
-import { state, api, h, money, date, label, ICON, nodesOnly, offeringBadge, toast, loading, empty, errorPanel, go, verifiedBadge, premiumBadge, officialBadge, statusBadge, logoEl, bannerEl, shopBadges, shopCard, form, say, secretPanel } from "./core.js";
+import { state, api, h, money, date, label, ICON, nodesOnly, offeringBadge, toast, loading, empty, errorPanel, go, USERNAME_PATTERN, USERNAME_HINT, checkUsername, verifiedBadge, premiumBadge, officialBadge, statusBadge, logoEl, bannerEl, shopBadges, shopCard, form, say, secretPanel } from "./core.js";
 import { dashboardPage, ownerPage } from "./dashboard.js";
 import { cart, mountCheckout, buildGroup, cartPage } from "./checkout.js";
 import { mountWidget, helpPage } from "./assistant/core/index.js";
@@ -152,7 +152,7 @@ async function shopPage(uid) {
 /* ---------- profiles ---------- */
 async function profilePage(rest) {
   const p = await api("/api/profiles/" + rest);
-  if (p.official) return show(h("div", { class: "section stack narrow" }, h("div", { class: "panel" }, h("h1", {}, "RoShop ", officialBadge()), h("p", { class: "muted" }, p.description))));
+  if (p.official) return show(h("div", { class: "section stack narrow" }, h("div", { class: "panel" }, h("h1", {}, p.displayName || "RoShop", " ", officialBadge()), h("div", { class: "row" }, h("span", { class: "badge" }, "Official"), h("span", { class: "badge" }, "RoShop_Official")), h("p", { class: "muted" }, p.description))));
   show(h("div", { class: "section stack narrow" }, h("div", { class: "panel" }, h("h1", {}, p.displayName), h("div", { class: "row" }, p.verified && verifiedBadge(), p.premium && premiumBadge(), h("span", { class: "badge" }, p.uid)),
     p.description && h("p", { class: "muted" }, p.description), p.shop && h("a", { class: "button", href: p.shop.shopUrl }, "Visit shop"))));
 }
@@ -161,32 +161,34 @@ async function profilePage(rest) {
 async function loginPage() {
   if (state.me) return go("/account", true);
   show(h("div", { class: "section stack narrow" }, h("h1", {}, "Log in"), h("p", { class: "muted" }, "Welcome back. Enter your username and password."),
-    form([{ name: "username", label: "Username", required: true, attrs: { autocomplete: "username", autocapitalize: "none" } }, { name: "password", label: "Password", type: "password", required: true, attrs: { autocomplete: "current-password" } }], "Log in",
-      async (d, msg) => { await api("/api/auth/login", { method: "POST", body: d }); await loadMe(); go(safeNext(nextParam()), true); }),
+    form([{ name: "username", label: "Username", required: true, attrs: { autocomplete: "username", autocapitalize: "none", autocorrect: "off", spellcheck: "false", maxlength: "24" } }, { name: "password", label: "Password", type: "password", required: true, attrs: { autocomplete: "current-password" } }], "Log in",
+      async (d, msg) => { checkUsername(d.username); await api("/api/auth/login", { method: "POST", body: d }); await loadMe(); go(safeNext(nextParam()), true); }),
     h("p", { class: "muted" }, h("a", { href: "/recover" }, "Forgot your password?"), " · ", h("a", { href: "/register" }, "Create an account"))));
 }
 async function registerPage() {
   if (state.me) return go("/account", true);
-  const f = form([{ name: "username", label: "Username", required: true, hint: "3–24 letters, numbers or underscores", attrs: { autocomplete: "username", maxlength: "24", pattern: "[A-Za-z0-9_]{3,24}", autocapitalize: "none" } },
+  const f = form([{ name: "username", label: "Username", required: true, hint: USERNAME_HINT, attrs: { autocomplete: "username", maxlength: "24", minlength: "6", pattern: USERNAME_PATTERN, title: USERNAME_HINT, autocapitalize: "none", autocorrect: "off", spellcheck: "false" } },
     { name: "password", label: "Password", type: "password", required: true, hint: "At least 8 characters", attrs: { autocomplete: "new-password", minlength: "8" } }], "Create account",
     async d => {
+      checkUsername(d.username);
       const r = await api("/api/auth/register", { method: "POST", body: d }); await loadMe(); renderNav();
       show(h("div", { class: "section stack" }, secretPanel("Your recovery PIN", r.recoveryPin, `Write this PIN down now. It is the only way to reset your password and it will never be shown again. Your public profile ID is ${r.uid}.`, () => go(safeNext(nextParam()), true))));
     });
   show(h("div", { class: "section stack narrow" }, h("h1", {}, "Create your account"), h("p", { class: "muted" }, "Order from shops, follow your orders and apply to open a shop."), f, h("p", { class: "muted" }, "Already registered? ", h("a", { href: "/login" }, "Log in"))));
 }
 async function recoverPage() {
-  const f = form([{ name: "username", label: "Username", required: true }, { name: "recoveryPin", label: "Recovery PIN", required: true, attrs: { inputmode: "numeric", placeholder: "XXXX-XXXX", maxlength: "9", autocomplete: "off" } },
+  const f = form([{ name: "username", label: "Username", required: true, attrs: { autocomplete: "username", autocapitalize: "none", autocorrect: "off", spellcheck: "false", maxlength: "24" } }, { name: "recoveryPin", label: "Recovery PIN", required: true, attrs: { inputmode: "numeric", placeholder: "XXXX-XXXX", maxlength: "9", autocomplete: "off" } },
     { name: "newPassword", label: "New password", type: "password", required: true, hint: "At least 8 characters", attrs: { autocomplete: "new-password", minlength: "8" } }], "Reset password",
-    async d => { const r = await api("/api/auth/recover", { method: "POST", body: d }); show(h("div", { class: "section stack" }, secretPanel("Password reset — save your new PIN", r.recoveryPin, "Your old PIN no longer works. Store this new one safely; it will not be shown again.", () => go("/login", true)))); });
+    async d => { checkUsername(d.username); const r = await api("/api/auth/recover", { method: "POST", body: d }); show(h("div", { class: "section stack" }, secretPanel("Password reset — save your new PIN", r.recoveryPin, "Your old PIN no longer works. Store this new one safely; it will not be shown again.", () => go("/login", true)))); });
   show(h("div", { class: "section stack narrow" }, h("h1", {}, "Reset password"), h("p", { class: "muted" }, "Enter your username, the recovery PIN you saved at sign-up and a new password."), f));
 }
 async function setupPage() {
   const st = await api("/api/setup/status");
   if (!st.configured || st.ownerExists) return show(h("div", { class: "section stack narrow" }, h("h1", {}, "Setup"), h("div", { class: "notice" }, st.ownerExists ? "The Platform Owner account has already been created." : "Setup is not enabled. Add a BOOTSTRAP_SECRET to the Worker first.")));
-  show(h("div", { class: "section stack narrow" }, h("h1", {}, "First-time setup"), h("p", { class: "muted" }, "Create the Platform Owner account. You need the BOOTSTRAP_SECRET you saved in Cloudflare."),
-    form([{ name: "secret", label: "Setup secret", type: "password", required: true, attrs: { autocomplete: "off" } }, { name: "username", label: "Owner username", required: true, attrs: { autocomplete: "username" } }, { name: "password", label: "Password (12+ characters)", type: "password", required: true, attrs: { minlength: "12", autocomplete: "new-password" } }], "Create Platform Owner",
-      async d => { const { secret, ...body } = d; const r = await api("/api/bootstrap/owner", { method: "POST", body, headers: { "x-bootstrap-secret": secret } }); await loadMe(); show(h("div", { class: "section stack" }, secretPanel("Owner recovery PIN", r.recoveryPin, "Save this PIN. Then delete BOOTSTRAP_SECRET from your Worker settings.", () => go("/owner", true)))); })));
+  show(h("div", { class: "section stack narrow" }, h("h1", {}, "First-time setup"), h("p", { class: "muted" }, "Create the official RoShop Platform Owner account (username RoShop_Official). Enter the BOOTSTRAP_SECRET you saved in Cloudflare to authorize it. The secret is only used for this one-time setup and is never a login password."),
+    form([{ name: "secret", label: "Setup secret", type: "password", required: true, attrs: { autocomplete: "off" } }], "Create official account",
+      async d => { const r = await api("/api/bootstrap/owner", { method: "POST", body: { website: d.website, elapsed: d.elapsed }, headers: { "x-bootstrap-secret": d.secret } }); await loadMe(); renderNav();
+        show(h("div", { class: "section stack" }, secretPanel("Owner recovery PIN", r.recoveryPin, `Your official username is ${r.username}. Save this PIN: it is how you set your password. Open “Reset password”, enter ${r.username}, this PIN and a new password. Afterwards delete BOOTSTRAP_SECRET from your Worker settings.`, () => go("/recover", true)))); })));
 }
 
 /* ---------- account ---------- */

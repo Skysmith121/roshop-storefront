@@ -61,7 +61,8 @@ export function safeEqual(a: string, b: string) {
    Stored format: pbkdf2-sha256$<iterations>$<salt base64url, 16 bytes>$<hash base64url, 32 bytes>
    Legacy accounts hold Argon2id strings ("$argon2id$..."). They are still verified (the old library is loaded
    only on demand) and are re-hashed to PBKDF2 on the next successful login. */
-export const PBKDF2_ITERATIONS = 600000;
+// Cloudflare Workers' Web Crypto rejects PBKDF2 iteration counts above 100,000 (NotSupportedError), so this is the platform maximum.
+export const PBKDF2_ITERATIONS = 100000;
 const PBKDF2_PREFIX = "pbkdf2-sha256";
 const b64u = (u: Uint8Array) => btoa(String.fromCharCode(...u)).replaceAll("+", "-").replaceAll("/", "_").replace(/=+$/, "");
 const unb64u = (s: string) => Uint8Array.from(atob(s.replaceAll("-", "+").replaceAll("_", "/")), c => c.charCodeAt(0));
@@ -91,7 +92,7 @@ export async function verifyPassword(secret: string, encoded: string) {
     if (encoded.startsWith(PBKDF2_PREFIX + "$")) {
       const [, it, salt, hash] = encoded.split("$");
       const iterations = Number(it), saltBytes = unb64u(salt ?? ""), expected = unb64u(hash ?? "");
-      if (!Number.isInteger(iterations) || iterations < 100000 || iterations > 2000000 || saltBytes.length !== 16 || expected.length !== 32) return false;
+      if (!Number.isInteger(iterations) || iterations < 10000 || iterations > PBKDF2_ITERATIONS || saltBytes.length !== 16 || expected.length !== 32) return false;
       return equalBytes(await pbkdf2(secret, saltBytes, iterations), expected);
     }
     if (encoded.startsWith("$argon2id$")) {
@@ -177,10 +178,25 @@ export function looksLikeBot(body: any, minMs = 1500) {
 }
 
 /* ---------- validation ---------- */
-const RESERVED = ["roshop", "storefront", "admin", "administrator", "official", "support", "moderator", "platform", "system", "owner"];
-export function validUsername(value: unknown): value is string {
-  return typeof value === "string" && /^[a-zA-Z0-9_]{3,24}$/.test(value) && !RESERVED.includes(value.toLowerCase());
+/* One username rule for registration, login, recovery and every other account flow (mirrored in public/core.js).
+   6-24 characters: letters, digits, underscore, hyphen. Any capitalization. Uniqueness is case-insensitive (accounts.username is COLLATE NOCASE UNIQUE). */
+export const USERNAME_RE = /^[A-Za-z0-9_-]{6,24}$/;
+export const OFFICIAL_USERNAME = "RoShop_Official";
+export const OFFICIAL_UID = "Official";
+export const OFFICIAL_NAME = "RoShop";
+/** Lowercase with separators removed, so RoShop_Official, roshop-official and RO_SHOP_OFFICIAL all compare equal. */
+const squash = (v: string) => v.toLowerCase().replace(/[_-]/g, "");
+const RESERVED = ["roshopofficial", "roshop", "storefront", "official", "administrator", "moderator", "platform", "support"];
+export const isOfficialUsername = (v: string) => v.toLowerCase() === OFFICIAL_USERNAME.toLowerCase();
+/** Format only. Used by login and recovery, which must accept the official username. */
+export function validUsernameFormat(value: unknown): value is string {
+  return typeof value === "string" && USERNAME_RE.test(value);
 }
+/** Format + reservation. Used wherever a username is CLAIMED (registration, profile edits). The official identity is never claimable here. */
+export function validUsername(value: unknown): value is string {
+  return validUsernameFormat(value) && !RESERVED.includes(squash(value));
+}
+export const USERNAME_HELP = "Usernames are 6-24 characters: letters, numbers, underscores (_) or hyphens (-).";
 export function validPassword(value: unknown): value is string {
   return typeof value === "string" && value.length >= 8 && value.length <= 128;
 }

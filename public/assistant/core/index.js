@@ -26,15 +26,23 @@ let widget = null;
 export function mountWidget() {
   if (document.querySelector("#assistant-launch")) return;
   const panel = h("section", { id: "assistant-panel", class: "assistant-panel", role: "dialog", "aria-label": "StoreFront assistant", hidden: true });
-  const launch = h("button", { id: "assistant-launch", class: "assistant-launch", "aria-expanded": "false", "aria-controls": "assistant-panel", onclick: toggle }, "💬 Help");
-  function close() { panel.hidden = true; launch.setAttribute("aria-expanded", "false"); launch.focus(); }
-  function toggle() {
-    if (!panel.hidden) return close();
-    if (!widget) { widget = newAssistant(); widget.setOnNavigate(() => { panel.hidden = true; launch.setAttribute("aria-expanded", "false"); });
-      panel.append(h("div", { class: "row between" }, h("b", {}, "StoreFront assistant"), h("button", { class: "icon-btn", "aria-label": "Close assistant", onclick: close }, "✕")), widget.root); }
-    panel.hidden = false; launch.setAttribute("aria-expanded", "true"); widget.focus();
+  const launch = h("button", { id: "assistant-launch", class: "assistant-launch", type: "button", "aria-expanded": "false", "aria-controls": "assistant-panel" }, "💬 Help");
+  // One place decides visibility, so the panel, the launcher and aria-expanded can never disagree.
+  function setOpen(open, refocus = false) {
+    panel.hidden = !open; launch.hidden = open;
+    launch.setAttribute("aria-expanded", String(open));
+    if (open) widget?.focus(); else if (refocus) launch.focus({ preventScroll: true });
   }
-  document.addEventListener("keydown", e => { if (e.key === "Escape" && !panel.hidden) close(); });
+  const closeBtn = h("button", { class: "icon-btn", type: "button", "aria-label": "Close assistant" }, "✕");
+  closeBtn.addEventListener("click", e => { e.preventDefault(); e.stopPropagation(); setOpen(false, true); });
+  launch.addEventListener("click", () => {
+    if (!widget) {
+      widget = newAssistant(); widget.setOnNavigate(() => setOpen(false));
+      panel.append(h("div", { class: "assistant-head" }, h("b", {}, "StoreFront assistant"), closeBtn), widget.root);
+    }
+    setOpen(true);
+  });
+  document.addEventListener("keydown", e => { if (e.key === "Escape" && !panel.hidden) setOpen(false, true); });
   document.body.append(panel, launch);
 }
 export async function helpPage(show) {

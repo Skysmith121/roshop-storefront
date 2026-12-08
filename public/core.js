@@ -12,6 +12,12 @@ export async function api(path, { method = "GET", body, headers = {}, form } = {
   return data;
 }
 
+/** Username rule shared by register, login, recover (must match src/security.ts): 6-24 letters, digits, "_" or "-", any capitalization. */
+export const USERNAME_PATTERN = "[A-Za-z0-9_-]{6,24}";
+export const USERNAME_HINT = "6–24 characters: letters, numbers, underscores (_) or hyphens (-)";
+export const USERNAME_RE = /^[A-Za-z0-9_-]{6,24}$/;
+export function checkUsername(v) { if (!USERNAME_RE.test(String(v ?? ""))) throw new Error("Usernames are 6-24 characters: letters, numbers, underscores (_) or hyphens (-)."); return v; }
+
 export function h(tag, props, ...kids) {
   const el = document.createElement(tag);
   for (const [k, v] of Object.entries(props || {})) {

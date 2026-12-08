@@ -1,12 +1,16 @@
 import type { Env } from "./types";
 import { publicCategory } from "./shops";
-import { json, error, validUid, premiumSql } from "./security";
+import { json, error, validUid, premiumSql, OFFICIAL_UID } from "./security";
 
 /** JSON for /profile/RoShop, /profile/<UID> and /profile/premium/<UID>. The page itself is rendered by the front end. */
 export async function getProfile(env: Env, rest: string) {
-  if (rest === "RoShop") {
-    // Official identity only. Nothing here references any account, owner or administrative authority.
-    return json({ type: "official", displayName: "RoShop", official: true, description: "The official RoShop StoreFront platform profile." });
+  // The official profile is recognised from the real profile/account row (uid "Official", owned by the platform_owner account), never from a name.
+  // "/profile/RoShop" is kept as a friendly alias and works even before first-time setup.
+  if (rest === "RoShop" || rest === OFFICIAL_UID) {
+    const o = await env.DB.prepare("SELECT p.display_name,p.description FROM profiles p JOIN accounts a ON a.id=p.entity_id WHERE p.uid=? AND p.entity_type='account' AND a.role='platform_owner' AND a.status='active'").bind(OFFICIAL_UID).first<any>();
+    if (!o && rest === OFFICIAL_UID) return error("Profile not found.", 404);
+    // Nothing here references any account, owner or administrative authority.
+    return json({ type: "official", uid: OFFICIAL_UID, displayName: o?.display_name || "RoShop", official: true, verified: true, description: o?.description || "The official RoShop StoreFront platform profile." });
   }
   const premiumRoute = rest.startsWith("premium/");
   const uid = premiumRoute ? rest.slice(8) : rest;

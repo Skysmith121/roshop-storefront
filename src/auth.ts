@@ -1,6 +1,6 @@
 import type { Env } from "./types";
 import { json, error, id, makeUid, makePin, normalizePin, passwordHash, verifyPassword, upgradePasswordHash, dummyVerify, digest, createSession, clearSessionCookie, getCookie,
-  validUsername, validPassword, audit, rateLimit, clientKey, assertSameOrigin, looksLikeBot, readJson, cooldownRemaining, recordFailure, clearFailures } from "./security";
+  validUsername, validUsernameFormat, USERNAME_HELP, validPassword, audit, rateLimit, clientKey, assertSameOrigin, looksLikeBot, readJson, cooldownRemaining, recordFailure, clearFailures } from "./security";
 
 const wait = (s: number) => error(`Too many attempts. Try again in ${s < 90 ? s + " seconds" : Math.ceil(s / 60) + " minutes"}.`, 429);
 
@@ -9,7 +9,7 @@ export async function register(request: Request, env: Env) {
   if (!await rateLimit(env, clientKey(request, "register"), 5, 3600)) return error("Please try again later.", 429);
   const body = await readJson(request);
   if (looksLikeBot(body)) return error("Please try again later.", 429);
-  if (!validUsername(body.username)) return error("Usernames are 3-24 letters, numbers or underscores, and cannot use reserved names.");
+  if (!validUsername(body.username)) return error(validUsernameFormat(body?.username) ? "That username is reserved. Please choose another." : USERNAME_HELP);
   if (!validPassword(body.password)) return error("Password must be at least 8 characters.");
 
   const username = body.username.trim();
@@ -42,7 +42,7 @@ export async function login(request: Request, env: Env) {
   if (!await rateLimit(env, clientKey(request, "login"), 20, 900)) return error("Too many attempts. Try again later.", 429);
   const body = await readJson(request);
   if (looksLikeBot(body, 800)) return error("Invalid username or password.", 401);
-  if (typeof body.username !== "string" || typeof body.password !== "string" || body.username.length > 40 || body.password.length > 200) return error("Invalid username or password.", 401);
+  if (!validUsernameFormat(body.username) || typeof body.password !== "string" || body.password.length > 200) return error("Invalid username or password.", 401);
 
   const username = body.username.trim();
   const key = "login:" + username.toLowerCase();
@@ -75,7 +75,7 @@ export async function recover(request: Request, env: Env) {
   const body = await readJson(request);
   if (looksLikeBot(body)) return error("Unable to verify recovery details.", 401);
   const pinRaw = normalizePin(body.recoveryPin);
-  if (typeof body.username !== "string" || body.username.length > 40 || !pinRaw || !validPassword(body.newPassword)) return error("Enter your username, your 8-digit recovery PIN and a new password of at least 8 characters.");
+  if (!validUsernameFormat(body.username) || !pinRaw || !validPassword(body.newPassword)) return error("Enter your username, your 8-digit recovery PIN and a new password of at least 8 characters.");
 
   const username = body.username.trim();
   const key = "recover:" + username.toLowerCase();
