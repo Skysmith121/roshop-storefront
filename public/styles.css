@@ -240,8 +240,7 @@ body{padding-bottom:4.5rem}
 /* ---------- footer ---------- */
 .site-footer{border-top:1px solid var(--line-soft);background:var(--bg-raise);margin-top:2rem}
 .foot-in{max-width:var(--wrap);margin:0 auto;padding:2rem 1.25rem 1.5rem;display:grid;gap:1.5rem;grid-template-columns:minmax(0,1fr)}
-.foot-brand{display:grid;gap:.6rem;max-width:26rem;color:var(--muted);justify-items:start}
-.foot-brand .brand{color:var(--strong)}
+.foot-brand{max-width:26rem;color:var(--muted)}
 .foot-brand p{margin:0}
 .foot-nav{display:flex;flex-wrap:wrap;gap:.25rem 1.25rem;align-content:start}
 .foot-nav a{color:var(--text);text-decoration:none;min-height:2.75rem;display:inline-flex;align-items:center;font-weight:550}
