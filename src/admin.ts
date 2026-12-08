@@ -1,5 +1,5 @@
 import type { Env, AuthUser } from "./types";
-import { json, error, id, makePin, randomToken, passwordHash, OFFICIAL_USERNAME, OFFICIAL_UID, OFFICIAL_NAME, audit, safeEqual, readJson, premiumSql, rateLimit, clientKey, assertSameOrigin, looksLikeBot, cleanText, createSession } from "./security";
+import { json, error, id, makePin, randomToken, passwordHash, OFFICIAL_USERNAME, OFFICIAL_UID, OFFICIAL_NAME, audit, safeEqual, readJson, premiumSql, cooldownRemaining, recordFailure, clearFailures, clientKey, assertSameOrigin, looksLikeBot, cleanText, createSession } from "./security";
 
 /** Browser-driven one-time setup: POST from the /setup page with the BOOTSTRAP_SECRET (x-bootstrap-secret header). Works only while no Platform Owner exists.
     The secret only AUTHORIZES creation of the official account (RoShop_Official, profile "Official"). It is never stored and never a login credential:
@@ -7,11 +7,15 @@ import { json, error, id, makePin, randomToken, passwordHash, OFFICIAL_USERNAME,
 export async function bootstrapOwner(request: Request, env: Env) {
   if (!assertSameOrigin(request)) return error("Invalid request origin.", 403);
   if (!env.BOOTSTRAP_SECRET) return error("Setup is not configured. Add a BOOTSTRAP_SECRET to the Worker.", 503);
-  if (!await rateLimit(env, clientKey(request, "bootstrap"), 5, 3600)) return error("Too many setup attempts. Please wait a while and try again.", 429);
+  // Only WRONG secrets count against the limit (5 free tries, then a growing lockout). A correct secret is never throttled by earlier mistakes.
+  const key = "bootstrap:" + (request.headers.get("CF-Connecting-IP") || "unknown");
+  const locked = await cooldownRemaining(env, key);
+  if (locked) return error(`Too many incorrect setup attempts. Try again in ${locked < 90 ? locked + " seconds" : Math.ceil(locked / 60) + " minutes"}.`, 429);
   const b = await readJson(request);
   if (!b || looksLikeBot(b, 1000)) return error("The setup form could not be verified. Reload the page and try again.", 400);
   const supplied = request.headers.get("x-bootstrap-secret") || "";
-  if (!supplied || !safeEqual(supplied, env.BOOTSTRAP_SECRET)) return error("Incorrect setup secret.", 403);
+  if (!supplied || !safeEqual(supplied, env.BOOTSTRAP_SECRET)) { await recordFailure(env, key, 5); return error("Incorrect setup secret.", 403); }
+  await clearFailures(env, key);
   const count = await env.DB.prepare("SELECT COUNT(*) AS n FROM accounts WHERE role='platform_owner'").first<{ n: number }>();
   if ((count?.n || 0) > 0) return error("Platform Owner has already been initialized.", 409);
   const squatter = await env.DB.prepare("SELECT 1 AS x FROM accounts WHERE username=? COLLATE NOCASE OR uid=? COLLATE NOCASE").bind(OFFICIAL_USERNAME, OFFICIAL_UID).first();
