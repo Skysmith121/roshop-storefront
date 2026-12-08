@@ -1,0 +1,2 @@
+# Only needed for local development. Never commit real values.
+BOOTSTRAP_SECRET="replace-with-a-long-random-secret"

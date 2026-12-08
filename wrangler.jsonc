@@ -1,0 +1,36 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "storefront",
+  "main": "src/index.ts",
+  "compatibility_date": "2026-12-07",
+  "compatibility_flags": ["nodejs_compat"],
+  "assets": {
+    "directory": "./public",
+    "binding": "ASSETS",
+    // Only the API and shop media run through the Worker; pages and files are served directly.
+    "run_worker_first": ["/api/*", "/media/*"],
+    // Unknown paths (/shop/RS..., /profile/RoShop, /dashboard) load the app, which routes them in the browser.
+    "not_found_handling": "single-page-application"
+  },
+  "d1_databases": [
+    {
+      "binding": "DB",
+      "database_name": "storefront-db",
+      // STEP 1 of deployment: replace with the Database ID shown in the Cloudflare dashboard (Storage & Databases > D1).
+      "database_id": "REPLACE_WITH_YOUR_D1_DATABASE_ID",
+      "migrations_dir": "migrations"
+    }
+  ],
+  // Payment-proof uploads (R2) are off by default. Do NOT enable this block until you have created the bucket
+  // in the Cloudflare dashboard (R2 > Create bucket > storefront-payment-proofs); a missing bucket fails deployment.
+  // "r2_buckets": [
+  //   { "binding": "PAYMENT_PROOFS", "bucket_name": "storefront-payment-proofs" },
+  //   { "binding": "MEDIA_BUCKET", "bucket_name": "storefront-media" }
+  // ],
+  "triggers": { "crons": ["*/5 * * * *"] },
+  "vars": {
+    "APP_NAME": "RoShop StoreFront",
+    "ENABLE_PAYMENT_PROOF_UPLOADS": "false",
+    "ENABLE_R2_UPLOADS": "false"
+  }
+}

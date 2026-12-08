@@ -1,0 +1,230 @@
+import { state, api, h, money, pesosToMinor, date, label, ICON, toast, loading, empty, errorPanel, go, verifiedBadge, premiumBadge, statusBadge, form, say, copyText } from "./core.js";
+
+const SECTIONS = [["overview", "Overview"], ["products", "Products"], ["orders", "Orders"], ["customers", "Customers"], ["loyalty", "Loyalty Tiers"], ["profile", "Shop Profile"], ["discounts", "Discounts"], ["settings", "Settings"], ["upgrade", "Upgrade Plan"]];
+const tabsEl = (base, list, current) => h("nav", { class: "tabs", "aria-label": "Sections" }, list.map(([k, t]) => h("a", { href: `${base}/${k}`, "aria-current": k === current ? "page" : null }, t)));
+const act = (fn, ok) => async () => { try { await fn(); if (ok) toast(ok); state.render(); } catch (e) { toast(e.message, true); } };
+const dtLocal = s => (s ? s.slice(0, 16).replace(" ", "T") : "");
+
+/* ===================== Shop owner dashboard ===================== */
+export async function dashboardPage(show, shopId, section) {
+  const gate = t => show(h("div", { class: "section stack narrow" }, h("h1", {}, t.title), h("p", { class: "muted" }, t.text), t.a));
+  if (!state.me) return gate({ title: "Please log in", text: "Log in to manage your shops.", a: h("a", { class: "button", href: "/login?next=/dashboard" }, "Log in") });
+  if (state.me.role === "platform_owner") return gate({ title: "Owner account", text: "The Platform Owner manages the marketplace from the Owner panel.", a: h("a", { class: "button", href: "/owner" }, "Open Owner panel") });
+  const meta = await api("/api/shops/mine");
+  if (!meta.shops.length) return gate({ title: "Sell on RoShop StoreFront", text: "You do not own a shop yet. Apply and the Platform Owner will review your application.", a: h("a", { class: "button", href: "/apply" }, "Apply for a shop") });
+  const shop = meta.shops.find(s => s.id === shopId);
+  if (!shop || !section) return go(`/dashboard/${(shop || meta.shops[0]).id}/${section || "overview"}`, true);
+  const base = `/dashboard/${shop.id}`, body = h("div", { class: "stack" }, loading());
+  const picker = meta.shops.length > 1 && h("select", { "aria-label": "Choose shop", onchange: e => go(`/dashboard/${e.target.value}/${section}`) }, meta.shops.map(s => h("option", { value: s.id, selected: s.id === shop.id }, s.name)));
+  show(h("div", { class: "section stack" }, h("div", { class: "row between" }, h("div", {}, h("h1", {}, shop.name), h("div", { class: "row" }, statusBadge(shop.status), shop.verified ? verifiedBadge() : null, shop.premium ? premiumBadge() : h("span", { class: "badge" }, "Free plan"))),
+    h("div", { class: "row" }, picker, shop.status === "active" && h("a", { class: "button sm ghost", href: `/shop/${shop.uid}` }, "Visit shop"))),
+    shop.status !== "active" && h("div", { class: "notice err" }, "This shop is suspended. You can view it but not change it."),
+    tabsEl(base, SECTIONS, section), body));
+  const fn = { overview, products, orders, customers, loyalty, profile, discounts, settings, upgrade }[section];
+  if (!fn) return body.replaceChildren(empty("Unknown section."));
+  try { body.replaceChildren(await fn(shop, meta, base)); } catch (e) { body.replaceChildren(errorPanel(e, () => state.render())); }
+}
+
+async function overview(shop, meta, base) {
+  const o = await api(`/api/shops/${shop.id}/overview`);
+  const st = (n, t) => h("div", { class: "stat" }, h("b", {}, n), h("span", {}, t));
+  return h("div", { class: "stack" }, h("div", { class: "stats" }, st(o.openOrders, "Open orders"), st(o.completedOrders, "Completed orders"), st(money(o.revenueMinor), "Revenue (completed)"), st(o.products, "Active products"), st(o.customers, "Customers"), st(o.activeDiscounts, "Active discounts")),
+    h("h2", {}, "Quick actions"), h("div", { class: "row" }, h("a", { class: "button", href: `${base}/products` }, "Add a product"), h("a", { class: "button ghost", href: `${base}/orders` }, "View orders"), h("a", { class: "button ghost", href: `${base}/profile` }, "Edit shop profile"), !shop.premium && h("a", { class: "button ghost", href: `${base}/upgrade` }, "See Premium")),
+    !o.products && h("div", { class: "notice" }, "Add your first product so customers can start ordering."));
+}
+
+async function products(shop) {
+  const { products } = await api(`/api/shops/${shop.id}/products`);
+  const fields = (p = {}) => [{ name: "name", label: "Name", required: true, value: p.name, attrs: { maxlength: "100" } }, { name: "description", label: "Description", type: "textarea", value: p.description, attrs: { maxlength: "500" } },
+    { name: "price", label: "Price (₱)", type: "number", required: true, value: p.price_minor != null ? (p.price_minor / 100).toFixed(2) : "", attrs: { min: "0", step: "0.01", inputmode: "decimal" } },
+    { name: "stock", label: "Stock", type: "number", value: p.stock ?? "", hint: "Leave empty for unlimited", attrs: { min: "0", step: "1" } }];
+  const body = d => ({ name: d.name, description: d.description, priceMinor: pesosToMinor(d.price), stock: d.stock === "" ? null : Number(d.stock) });
+  const edit = p => h("details", {}, h("summary", {}, "Edit"), form([...fields(p), { name: "active", label: "Visible in shop", type: "checkbox", value: p.active }], "Save changes", async d => { await api(`/api/shops/${shop.id}/products/${p.id}`, { method: "PATCH", body: { ...body(d), active: d.active } }); toast("Saved."); state.render(); }, { class: "stack" }));
+  return h("div", { class: "stack" }, h("details", { open: !products.length }, h("summary", {}, "＋ Add product"), form(fields(), "Add product", async d => { await api(`/api/shops/${shop.id}/products`, { method: "POST", body: body(d) }); toast("Product added."); state.render(); })),
+    products.length ? products.map(p => h("div", { class: "item" }, h("div", { class: "row between" }, h("b", {}, p.name), p.moderated ? h("span", { class: "badge bad" }, "Hidden by moderation") : p.active ? h("span", { class: "badge ok" }, "Visible") : h("span", { class: "badge" }, "Hidden")), h("div", { class: "muted small" }, `${money(p.price_minor)} · ${p.stock === null ? "Unlimited stock" : p.stock + " in stock"}`), edit(p))) : empty("No products yet."));
+}
+
+async function orders(shop) {
+  const { orders } = await api(`/api/shops/${shop.id}/orders`);
+  const set = (id, status, ask) => h("button", { class: "button sm" + (["cancelled", "rejected", "refunded"].includes(status) ? " danger" : ""), onclick: act(async () => { if (ask && !confirm(ask)) throw new Error("Cancelled."); await api(`/api/orders/${id}/status`, { method: "POST", body: { status } }); }, "Order updated.") }, label(status === "processing" ? "Confirm payment" : status));
+  const buttons = o => ({ awaiting_payment: ["processing", "rejected", "cancelled"], pending: ["processing", "rejected", "cancelled"], payment_review: ["processing", "rejected", "cancelled"], processing: ["completed", "cancelled"], completed: ["refunded"] }[o.status] || []).map(s => set(o.id, s, ["cancelled", "rejected", "refunded"].includes(s) ? `Mark this order as ${s}?` : null));
+  const item = o => { const det = h("div", { class: "stack" }); return h("article", { class: "item" }, h("div", { class: "row between" }, h("b", {}, o.reference), statusBadge(o.status)), h("div", { class: "muted small" }, `${o.customer_username} · ${date(o.created_at)}`), h("div", { class: "row between" }, h("span", {}, "Total"), h("b", {}, money(o.total_minor))),
+    h("details", { ontoggle: async e => { if (!e.target.open || det.children.length) return; try { const r = await api(`/api/orders/${o.id}/items`); det.replaceChildren(...r.items.map(x => h("div", { class: "row between small" }, h("span", {}, `${x.quantity} × ${x.name}`), h("span", {}, money(x.line_total_minor))))); } catch (err) { det.replaceChildren(errorPanel(err)); } } }, h("summary", {}, "Items"), det), o.status === "payment_review" && proofBox(o), h("div", { class: "row" }, buttons(o))); };
+  return h("div", { class: "stack" }, orders.length ? orders.map(item) : empty("No orders yet."));
+}
+
+function proofBox(o) {
+  const box = h("div", { class: "notice small" }, "Payment proof submitted. ", h("button", { class: "button sm ghost", onclick: async e => { e.target.disabled = true; try { const r = await api(`/api/orders/${o.id}/proofs`); box.replaceChildren(r.proofs.length ? r.proofs.map((p, i) => h("a", { href: `/api/payment-proofs/${p.id}`, target: "_blank", rel: "noopener" }, `View proof ${i + 1} (${p.mime_type.split("/")[1]}) `)) : "No proof on file."); } catch (err) { toast(err.message, true); e.target.disabled = false; } } }, "Show proof"));
+  return box;
+}
+
+async function customers(shop) {
+  const r = await api(`/api/shops/${shop.id}/customers`);
+  return h("div", { class: "stack" }, !r.loyaltyEnabled && h("div", { class: "notice small" }, "Loyalty progression is off, so tiers are not shown. You can enable it under Loyalty Tiers."),
+    r.customers.length ? r.customers.map(c => h("div", { class: "item" }, h("div", { class: "row between" }, h("b", {}, c.username), c.tier && h("span", { class: "badge" }, (ICON[c.tier.icon] || "⭐") + " " + c.tier.name)), h("div", { class: "muted small" }, `${c.completed} completed of ${c.ordersTotal} orders · ${money(c.spendMinor)} spent · last order ${date(c.lastOrder)}`))) : empty("Customers appear here after they place an order."));
+}
+
+async function loyalty(shop, meta) {
+  const r = await api(`/api/shops/${shop.id}/loyalty`);
+  const mode = r.settings.mode;
+  const tierFields = (t = {}) => [{ name: "name", label: "Tier name", required: true, value: t.name, attrs: { maxlength: "30" } },
+    { name: "thresholdOrders", label: "Completed orders needed", type: "number", value: t.threshold_orders ?? 0, attrs: { min: "0", step: "1" } },
+    { name: "thresholdSpend", label: "Total spending needed (₱)", type: "number", value: t.threshold_spend_minor != null ? (t.threshold_spend_minor / 100).toFixed(2) : "0", attrs: { min: "0", step: "0.01" } },
+    { name: "benefitPercent", label: "Discount for members (%)", type: "number", value: t.benefit_percent ?? 0, hint: "0 to 50. Optional.", attrs: { min: "0", max: "50", step: "1" } },
+    { name: "icon", label: "Badge icon", type: "icons", options: meta.icons.map(i => [i]), value: t.icon || "star" }, { name: "color", label: "Badge color", type: "colors", options: meta.colors.map(c => [c]), value: meta.colors.includes(t.color) ? t.color : meta.colors[0] }];
+  const tb = d => ({ name: d.name, thresholdOrders: Number(d.thresholdOrders), thresholdSpendMinor: pesosToMinor(d.thresholdSpend || 0), benefitPercent: Number(d.benefitPercent), icon: d.icon, color: d.color });
+  const atLimit = r.limit !== null && r.tiers.length >= r.limit;
+  return h("div", { class: "stack" }, h("div", { class: "notice small" }, "Loyalty progression is OFF by default. Only completed orders count; cancelled, rejected and refunded orders never do. ", r.premium ? "Premium: unlimited tiers." : `Free plan: up to ${r.limit} tiers.`),
+    form([{ name: "enabled", label: "Enable loyalty progression for this shop", type: "checkbox", value: r.settings.enabled }, { name: "mode", label: "Progression is based on", type: "select", value: mode, options: [["orders", "Completed order count"], ["spending", "Cumulative spending"], ["both", "Both (customer must meet both)"]] }], "Save loyalty settings",
+      async d => { await api(`/api/shops/${shop.id}/loyalty`, { method: "PUT", body: { enabled: d.enabled, mode: d.mode } }); toast("Saved."); state.render(); }),
+    r.tiers.map((t, i) => h("div", { class: "item" }, h("div", { class: "row between" }, h("b", {}, (ICON[t.icon] || "⭐") + " " + t.name), !r.premium && i >= r.limit ? h("span", { class: "badge warn" }, "Inactive on Free plan") : h("span", { class: "badge ok" }, "Active")),
+      h("div", { class: "muted small" }, `${t.threshold_orders} orders · ${money(t.threshold_spend_minor)} spent · ${t.benefit_percent}% off`),
+      h("details", {}, h("summary", {}, "Edit"), form(tierFields(t), "Save tier", async d => { await api(`/api/shops/${shop.id}/loyalty/tiers/${t.id}`, { method: "PATCH", body: tb(d) }); toast("Saved."); state.render(); }, { class: "stack" })),
+      h("button", { class: "button sm danger", onclick: act(async () => { if (!confirm("Delete this tier?")) throw new Error("Cancelled."); await api(`/api/shops/${shop.id}/loyalty/tiers/${t.id}`, { method: "DELETE" }); }, "Tier deleted.") }, "Delete"))),
+    atLimit ? h("div", { class: "notice" }, `You have reached the Free plan limit of ${r.limit} tiers. `, h("a", { href: `/dashboard/${shop.id}/upgrade` }, "Upgrade to Premium"), " for unlimited tiers.")
+      : h("details", {}, h("summary", {}, "＋ Add tier"), form(tierFields(), "Add tier", async d => { await api(`/api/shops/${shop.id}/loyalty/tiers`, { method: "POST", body: tb(d) }); toast("Tier added."); state.render(); })));
+}
+
+async function profile(shop, meta) {
+  const media = async (kind, file) => { const fd = new FormData(); fd.append("file", file); await api(`/api/shops/${shop.id}/media/${kind}`, { method: "POST", form: fd }); toast("Uploaded."); state.render(); };
+  const mediaBox = (kind, has) => h("div", { class: "item" }, h("b", {}, kind === "logo" ? "Custom logo (PNG/JPEG/WebP, 64–1024 px, max 150 KB)" : "Custom banner (600–2400 × 120–1200 px, max 500 KB)"), h("input", { type: "file", accept: "image/png,image/jpeg,image/webp", "aria-label": "Upload " + kind, onchange: e => e.target.files[0] && media(kind, e.target.files[0]).catch(err => toast(err.message, true)) }),
+    has && h("button", { class: "button sm danger", onclick: act(() => api(`/api/shops/${shop.id}/media/${kind}`, { method: "DELETE" }), "Removed.") }, "Remove " + kind));
+  return h("div", { class: "stack" }, form([{ name: "name", label: "Shop name", required: true, value: shop.name, attrs: { maxlength: "60" } }, { name: "category", label: "Category", type: "select", value: shop.category, options: meta.categories.map(c => [c, c]) },
+    { name: "description", label: "Description", type: "textarea", required: true, value: shop.description, attrs: { maxlength: "1500" } }, { name: "contactDetails", label: "Contact details (optional)", value: shop.contact_details, attrs: { maxlength: "200" } },
+    { name: "icon", label: "Built-in logo", type: "icons", options: meta.icons.map(i => [i]), value: shop.icon }, { name: "accent", label: "Brand color", type: "colors", options: meta.colors.map(c => [c]), value: shop.accent }], "Save profile",
+    async d => { await api(`/api/shops/${shop.id}/profile`, { method: "PUT", body: { name: d.name, category: d.category, description: d.description, contactDetails: d.contactDetails, icon: d.icon, accent: d.accent } }); toast("Profile saved."); state.render(); }),
+    h("h2", {}, "Custom branding"), shop.premium ? h("div", { class: "stack" }, !meta.r2 && h("div", { class: "notice" }, "Custom uploads become available when the Platform Owner enables file storage (R2). Your built-in logo and colors keep working until then."), meta.r2 && mediaBox("logo", shop.has_logo), meta.r2 && mediaBox("banner", shop.has_banner)) : h("div", { class: "notice" }, "Custom logo and banner uploads are a Premium feature. Free shops use the built-in logos and colors above. ", h("a", { href: `/dashboard/${shop.id}/upgrade` }, "See Premium")));
+}
+
+async function discounts(shop) {
+  const [{ discounts }, { products }] = await Promise.all([api(`/api/shops/${shop.id}/discounts`), api(`/api/shops/${shop.id}/products`)]);
+  const txt = d => `${d.kind === "percent" ? d.amount + "% off" : money(d.amount) + " off"} · ${d.product_name ? "only " + d.product_name : "whole order"}${d.min_purchase_minor ? " · min " + money(d.min_purchase_minor) : ""}${d.starts_at ? " · from " + date(d.starts_at) : ""}${d.ends_at ? " · until " + date(d.ends_at) : ""}`;
+  return h("div", { class: "stack" }, h("div", { class: "notice small" }, "When several discounts apply, the customer gets the single best one. Loyalty tier discounts are applied on top. A fixed discount comes off once per order (or once off the chosen product's total)."),
+    h("details", { open: !discounts.length }, h("summary", {}, "＋ Add discount"), form([{ name: "label", label: "Label shown to customers", required: true, attrs: { maxlength: "40" } }, { name: "kind", label: "Type", type: "select", options: [["percent", "Percent off"], ["fixed", "Fixed amount off (₱)"]] },
+      { name: "amount", label: "Amount (% or ₱)", type: "number", required: true, attrs: { min: "0.01", step: "0.01" } }, { name: "minPurchase", label: "Minimum purchase (₱, optional)", type: "number", attrs: { min: "0", step: "0.01" } },
+      { name: "productId", label: "Applies to", type: "select", options: [["", "Whole order"], ...products.map(p => [p.id, p.name])] }, { name: "startsAt", label: "Starts (optional, UTC time)", type: "datetime-local" }, { name: "endsAt", label: "Ends (optional, UTC time)", type: "datetime-local" }], "Create discount",
+      async d => { const pct = d.kind === "percent"; await api(`/api/shops/${shop.id}/discounts`, { method: "POST", body: { label: d.label, kind: d.kind, amount: pct ? Math.round(Number(d.amount)) : pesosToMinor(d.amount), minPurchaseMinor: d.minPurchase ? pesosToMinor(d.minPurchase) : 0, productId: d.productId || undefined, startsAt: d.startsAt || undefined, endsAt: d.endsAt || undefined } }); toast("Discount created."); state.render(); })),
+    discounts.length ? discounts.map(d => h("div", { class: "item" }, h("div", { class: "row between" }, h("b", {}, d.label), d.active ? h("span", { class: "badge ok" }, "Active") : h("span", { class: "badge" }, "Paused")), h("div", { class: "muted small" }, txt(d)),
+      h("div", { class: "row" }, h("button", { class: "button sm ghost", onclick: act(() => api(`/api/shops/${shop.id}/discounts/${d.id}`, { method: "PATCH", body: { active: !d.active } })) }, d.active ? "Pause" : "Resume"), h("button", { class: "button sm danger", onclick: act(async () => { if (!confirm("Delete this discount?")) throw new Error("Cancelled."); await api(`/api/shops/${shop.id}/discounts/${d.id}`, { method: "DELETE" }); }, "Deleted.") }, "Delete")))) : empty("No discounts yet."));
+}
+
+async function settings(shop, meta) {
+  return form([{ name: "acceptingOrders", label: "Accept new orders", type: "checkbox", value: !!shop.accepting_orders },
+    { name: "proofRequired", label: meta.r2 ? "Require customers to submit payment proof" : "Require payment proof (unavailable until the platform enables file storage)", type: "checkbox", value: !!shop.proof_required && meta.r2, ...(meta.r2 ? {} : { attrs: { disabled: true } }) }, { name: "paymentInstructions", label: "Payment instructions shown to customers after ordering", type: "textarea", value: shop.payment_instructions, hint: "For example: GCash 09XX XXX XXXX, name, and what to put in the message. Never include passwords.", attrs: { maxlength: "600" } }], "Save settings",
+    async d => { await api(`/api/shops/${shop.id}/settings`, { method: "PUT", body: { acceptingOrders: d.acceptingOrders, proofRequired: !!d.proofRequired && meta.r2, paymentInstructions: d.paymentInstructions } }); toast("Settings saved."); state.render(); });
+}
+
+async function upgrade(shop) {
+  const [info, mine] = await Promise.all([api("/api/premium/info"), api("/api/premium/requests")]);
+  const plans = [["1_month", "1 month"], ["12_months", "12 months"], ["lifetime", "Lifetime"]].filter(([k]) => info.prices[k]);
+  const until = shop.premium_lifetime ? "Lifetime" : shop.premium_until ? "until " + date(shop.premium_until) : "";
+  return h("div", { class: "stack" }, h("div", { class: "compare" },
+    h("div", { class: "panel" }, h("h2", {}, "Free"), h("ul", { class: "plain" }, ["Shop, product and order management", "Basic discounts", "Customer loyalty (up to 4 tiers)", "Built-in logos and colors"].map(t => h("li", {}, t)))),
+    h("div", { class: "panel" }, h("h2", {}, "Premium Shop ", premiumBadge()), h("ul", { class: "plain" }, ["Premium Subscriber badge", "Custom uploaded logo", "Custom shop banner", "Unlimited loyalty tiers", "More features over time"].map(t => h("li", {}, t))))),
+    h("div", { class: "notice" }, shop.premium ? `This shop has Premium (${until}).` : shop.premium_suspended ? "Premium is suspended for this shop. Contact the platform." : "This shop is on the Free plan. Free shops stay fully usable; Premium is optional and belongs to this shop only.", " Premium does not grant Verified status."),
+    info.salesEnabled && plans.length ? h("div", { class: "stack" }, h("h2", {}, "Request Premium"), info.paymentInstructions && h("div", { class: "notice small" }, h("b", {}, "How to pay: "), info.paymentInstructions),
+      form([{ name: "duration", label: "Plan", type: "select", options: plans.map(([k, t]) => [k, `${t} — ${money(info.prices[k])}`]) }, { name: "paymentMethod", label: "Payment method used", required: true, attrs: { maxlength: "80" } }, { name: "transactionReference", label: "Transaction reference (optional)", attrs: { maxlength: "120" } }, { name: "proofNote", label: "Note (optional)", type: "textarea", attrs: { maxlength: "500" } }], "Submit request",
+        async d => { const r = await api("/api/premium/requests", { method: "POST", body: { targetType: "shop", targetId: shop.id, duration: d.duration, paymentMethod: d.paymentMethod, transactionReference: d.transactionReference, proofNote: d.proofNote } }); toast("Request " + r.reference + " submitted."); state.render(); }))
+      : h("div", { class: "notice" }, "Premium purchases are not open right now, or no plan is currently offered."),
+    mine.requests.filter(r => r.target_id === shop.id).map(r => h("div", { class: "item" }, h("div", { class: "row between" }, h("b", {}, r.reference), statusBadge(r.status)), h("div", { class: "muted small" }, `${label(r.duration_code)} · ${money(r.amount_minor)} · ${date(r.created_at)}`), r.review_note && h("div", { class: "small" }, r.review_note))),
+    h("h2", {}, "Have an activation key?"), form([{ name: "key", label: "Activation key", required: true, attrs: { autocomplete: "off", placeholder: "RS-PREM-…" } }], "Activate Premium", async d => { await api("/api/premium/redeem", { method: "POST", body: { key: d.key } }); toast("Premium activated!"); state.render(); }));
+}
+
+/* ===================== Platform Owner panel ===================== */
+const OWNER_TABS = [["overview", "Overview"], ["applications", "Shop Applications"], ["shops", "Registered Shops"], ["customers", "Customers"], ["owners", "Shop Owners"], ["orders", "Orders"], ["entitlements", "Premium Management"], ["premium", "Purchase Requests"], ["reports", "Reports & Moderation"], ["support", "Support Requests"], ["settings", "Platform Settings"], ["audit", "Audit Logs"]];
+export async function ownerPage(show, section = "overview") {
+  if (state.me?.role !== "platform_owner") return show(h("div", { class: "section stack narrow" }, h("h1", {}, "Not available"), h("p", { class: "muted" }, "This area is only for the Platform Owner."), h("a", { class: "button", href: "/" }, "Back to marketplace")));
+  const body = h("div", { class: "stack" }, loading());
+  show(h("div", { class: "section stack" }, h("h1", {}, "Owner panel"), tabsEl("/owner", OWNER_TABS, section), body));
+  const fn = { overview: oOverview, applications: oApplications, shops: oShops, customers: () => oUsers("customer"), owners: () => oUsers("shop_owner"), orders: oOrders, entitlements: oEntitlements, premium: oPremium, reports: oReports, support: oSupport, settings: oSettings, audit: oAudit }[section];
+  if (!fn) return body.replaceChildren(empty("Unknown section."));
+  try { body.replaceChildren(await fn()); } catch (e) { body.replaceChildren(errorPanel(e, () => state.render())); }
+}
+async function oOverview() {
+  const o = await api("/api/admin/overview"), st = (n, t) => h("div", { class: "stat" }, h("b", {}, n), h("span", {}, t));
+  return h("div", { class: "stats" }, st(o.shops, "Active shops"), st(o.customers, "Customers"), st(o.shopOwners, "Shop owners"), st(o.orders, "Orders"), st(o.pendingApplications, "Applications to review"), st(o.pendingPremiumRequests, "Premium requests"), st(o.openReports, "Open reports"), st(o.openSupport, "Open support requests"));
+}
+async function oApplications() {
+  const { applications } = await api("/api/admin/applications");
+  const review = (a, status, needNote) => h("button", { class: "button sm" + (status === "rejected" ? " danger" : status === "approved" ? "" : " ghost"), onclick: act(async () => {
+    let note = ""; if (needNote) { note = prompt("Note for the applicant (required):") || ""; if (!note.trim()) throw new Error("A note is required."); }
+    await api(`/api/admin/applications/${a.id}/review`, { method: "POST", body: { status, note } });
+  }, "Application updated.") }, { approved: "Approve", rejected: "Reject", requires_changes: "Request changes", under_review: "Mark under review" }[status]);
+  return h("div", { class: "stack" }, applications.length ? applications.map(a => { const open = ["pending_approval", "under_review", "requires_changes"].includes(a.status);
+    return h("article", { class: "item" }, h("div", { class: "row between" }, h("b", {}, a.shop_name), statusBadge(a.status)), h("div", { class: "muted small" }, `${a.tracking_ref} · by ${a.applicant_username} · ${a.category} · ${date(a.created_at)}`), h("p", {}, a.description), h("p", { class: "muted small" }, "Sells: " + a.products_overview), a.contact_details && h("p", { class: "muted small" }, "Contact: " + a.contact_details), a.review_note && h("div", { class: "notice small" }, a.review_note),
+      open && h("div", { class: "row" }, review(a, "under_review"), review(a, "requires_changes", true), review(a, "rejected", true), review(a, "approved"))); }) : empty("No applications yet."));
+}
+async function oShops() {
+  const { shops } = await api("/api/admin/shops"), post = (id, path, body) => act(() => api(`/api/admin/shops/${id}/${path}`, { method: "POST", body }), "Updated.");
+  return h("div", { class: "stack" }, shops.length ? shops.map(s => h("article", { class: "item" }, h("div", { class: "row between" }, h("b", {}, s.name), h("span", { class: "row" }, statusBadge(s.status), s.verified ? verifiedBadge() : null, s.premium ? premiumBadge() : null)), h("div", { class: "muted small" }, `${s.uid} · owner ${s.owner_username} · ${s.category}`),
+    h("div", { class: "row" }, h("button", { class: "button sm ghost", onclick: post(s.id, "verified", { verified: !s.verified }) }, s.verified ? "Remove Verified" : "Grant Verified"),
+      h("button", { class: "button sm ghost", onclick: post(s.id, "premium-suspended", { suspended: !s.premium_suspended }) }, s.premium_suspended ? "Restore Premium" : "Suspend Premium"),
+      h("button", { class: "button sm danger", onclick: post(s.id, "status", { status: s.status === "active" ? "suspended" : "active" }) }, s.status === "active" ? "Suspend shop" : "Reactivate shop")),
+    productsBox(s.id))) : empty("No shops yet."));
+}
+async function oPremium() {
+  const { requests } = await api("/api/admin/premium-requests"), keyBox = h("div", {});
+  const rev = (r, status) => h("button", { class: "button sm" + (status === "rejected" ? " danger" : status === "approved" ? "" : " ghost"), onclick: async () => {
+    try { const note = status === "rejected" ? prompt("Reason (shown to the shop owner):") || "" : "";
+      const res = await api(`/api/admin/premium-requests/${r.id}/review`, { method: "POST", body: { status, note } });
+      if (res.activationKey) { keyBox.replaceChildren(h("div", { class: "panel" }, h("h2", {}, "Activation key"), h("div", { class: "pin" }, res.activationKey), h("p", { class: "muted" }, res.message), h("div", { class: "row" }, h("button", { class: "button", onclick: () => copyText(res.activationKey) }, "Copy"), h("button", { class: "button ghost", onclick: () => state.render() }, "I copied it — refresh list")))); keyBox.scrollIntoView(); } else { toast("Updated."); state.render(); }
+    } catch (e) { toast(e.message, true); } } }, { approved: "Approve & issue key", rejected: "Reject", under_review: "Mark under review" }[status]);
+  return h("div", { class: "stack" }, keyBox, requests.length ? requests.map(r => h("article", { class: "item" }, h("div", { class: "row between" }, h("b", {}, `${r.reference} — ${r.shop_name || "shop"}`), statusBadge(r.status)), h("div", { class: "muted small" }, `${r.username} · ${label(r.duration_code)} · ${money(r.amount_minor)} · ${r.payment_method}${r.transaction_reference ? " · ref " + r.transaction_reference : ""} · ${date(r.created_at)}`), r.proof_note && h("p", { class: "small" }, r.proof_note),
+    ["pending", "under_review"].includes(r.status) ? h("div", { class: "row" }, r.status === "pending" && rev(r, "under_review"), rev(r, "rejected"), rev(r, "approved")) : r.status === "approved" && h("div", { class: "row" }, h("button", { class: "button sm ghost", onclick: async () => { try { const res = await api(`/api/admin/premium-requests/${r.id}/reissue-key`, { method: "POST", body: {} }); keyBox.replaceChildren(h("div", { class: "panel" }, h("h2", {}, "New activation key"), h("div", { class: "pin" }, res.activationKey), h("p", { class: "muted" }, res.message), h("button", { class: "button", onclick: () => copyText(res.activationKey) }, "Copy"))); keyBox.scrollIntoView(); } catch (e) { toast(e.message, true); } } }, "Issue replacement key"), h("button", { class: "button sm danger", onclick: act(async () => { if (!confirm("Revoke any unused key for this request?")) throw new Error("Cancelled."); await api(`/api/admin/premium-requests/${r.id}/revoke-key`, { method: "POST", body: {} }); }, "Unused keys revoked.") }, "Revoke unused key")))) : empty("No Premium requests."));
+}
+async function oSettings() {
+  const [{ settings: s }, r2] = await Promise.all([api("/api/admin/settings"), api("/api/admin/r2")]), save = (key, value) => api("/api/admin/settings", { method: "POST", body: { key, value } });
+  const price = (k, t) => ({ name: k, label: t + " price (₱)", type: "number", value: s[k] ? (Number(s[k]) / 100).toFixed(2) : "", attrs: { min: "0", step: "0.01" } });
+  const bound = r2.proofsBucketBound || r2.mediaBucketBound;
+  return h("div", { class: "stack" }, h("div", { class: bound ? "notice small" : "notice err small" }, `R2 file storage is ${r2.enabled ? "ENABLED" : "OFF"}. Buckets bound to the Worker: proofs ${r2.proofsBucketBound ? "yes" : "no"}, shop images ${r2.mediaBucketBound ? "yes" : "no"}. ${bound ? "" : "Add the R2 bindings in Cloudflare before turning it on."} While it is off, no files are uploaded or stored and custom logos/banners are unavailable.`),
+    h("div", { class: "notice small" }, "Premium purchases stay closed until you set at least one price and turn sales on."),
+    form([{ name: "r2_enabled", label: "Enable R2 file storage (payment proofs, Premium logos and banners)", type: "checkbox", value: s.r2_enabled === "true" },
+      { name: "premium_available_1_month", label: "Offer the 1 month plan", type: "checkbox", value: s.premium_available_1_month !== "false" }, { name: "premium_available_12_months", label: "Offer the 12 months plan", type: "checkbox", value: s.premium_available_12_months !== "false" }, { name: "premium_available_lifetime", label: "Offer the Lifetime plan", type: "checkbox", value: s.premium_available_lifetime !== "false" },
+      { name: "premium_sales_enabled", label: "Open Premium Shop sales", type: "checkbox", value: s.premium_sales_enabled === "true" }, { name: "shop_premium_enabled", label: "Premium Shop feature enabled", type: "checkbox", value: s.shop_premium_enabled === "true" },
+      { name: "custom_logo_uploads_enabled", label: "Allow custom logo uploads", type: "checkbox", value: s.custom_logo_uploads_enabled === "true" }, { name: "custom_banner_uploads_enabled", label: "Allow custom banner uploads", type: "checkbox", value: s.custom_banner_uploads_enabled === "true" },
+      price("premium_price_1_month", "1 month"), price("premium_price_12_months", "12 months"), price("premium_price_lifetime", "Lifetime"),
+      { name: "premium_payment_instructions", label: "Premium payment instructions", type: "textarea", value: s.premium_payment_instructions, attrs: { maxlength: "600" } }], "Save settings",
+      async d => { for (const k of ["r2_enabled", "premium_available_1_month", "premium_available_12_months", "premium_available_lifetime", "premium_sales_enabled", "shop_premium_enabled", "custom_logo_uploads_enabled", "custom_banner_uploads_enabled"]) await save(k, String(d[k]));
+        for (const k of ["premium_price_1_month", "premium_price_12_months", "premium_price_lifetime"]) if (d[k] !== "") await save(k, String(pesosToMinor(d[k])));
+        await save("premium_payment_instructions", d.premium_payment_instructions); toast("Settings saved."); }));
+}
+async function oAudit() {
+  const { logs } = await api("/api/admin/audit");
+  return h("div", { class: "stack" }, logs.map(l => h("div", { class: "item small" }, h("b", {}, l.action), h("span", { class: "muted" }, `${l.actor || "system"} · ${l.target_type} ${l.target_id} · ${l.result} · ${l.created_at}`))));
+}
+
+function productsBox(shopId) {
+  const box = h("div", { class: "stack" });
+  return h("details", { ontoggle: async e => { if (!e.target.open || box.children.length) return; try { const { products } = await api(`/api/admin/shops/${shopId}/products`);
+    box.replaceChildren(products.length ? products.map(p => h("div", { class: "row between small" }, h("span", {}, p.name, " ", p.moderated ? h("span", { class: "badge bad" }, "Hidden by moderation") : null),
+      h("button", { class: "button sm ghost", onclick: act(() => api(`/api/admin/products/${p.id}/moderate`, { method: "POST", body: { hidden: !p.moderated } }), "Updated.") }, p.moderated ? "Restore" : "Hide")) ) : "No products."); } catch (err) { box.replaceChildren(errorPanel(err)); } } }, h("summary", {}, "Products (moderation)"), box);
+}
+async function oUsers(role) {
+  const { users } = await api("/api/admin/users?role=" + role);
+  return h("div", { class: "stack" }, h("div", { class: "notice small" }, "Suspending an account blocks login only. It never changes the account's shops, Premium or Verified status; those are separate actions."),
+    users.length ? users.map(u => h("div", { class: "item" }, h("div", { class: "row between" }, h("b", {}, u.username), statusBadge(u.status)), h("div", { class: "muted small" }, `${u.uid} · joined ${date(u.created_at)} · ${u.orders} orders · ${u.shops} shops`),
+      h("button", { class: "button sm " + (u.status === "active" ? "danger" : "ghost"), onclick: act(async () => { const note = u.status === "active" ? prompt("Reason (kept in the audit log):") : ""; if (u.status === "active" && !note) throw new Error("A reason is required."); await api(`/api/admin/users/${u.id}/status`, { method: "POST", body: { status: u.status === "active" ? "suspended" : "active", note } }); }, "Updated.") }, u.status === "active" ? "Suspend account" : "Restore account"))) : empty("No accounts."));
+}
+async function oOrders() {
+  const { orders } = await api("/api/admin/orders");
+  return h("div", { class: "stack" }, orders.length ? orders.map(o => h("div", { class: "item" }, h("div", { class: "row between" }, h("b", {}, o.reference), statusBadge(o.status)), h("div", { class: "muted small" }, `${o.shop_name} · ${o.customer_username} · ${money(o.total_minor)} · ${date(o.created_at)}`), o.open_disputes ? h("span", { class: "badge warn" }, "Open dispute") : null)) : empty("No orders yet."));
+}
+async function oEntitlements() {
+  const { entitlements } = await api("/api/admin/entitlements");
+  return h("div", { class: "stack" }, h("div", { class: "notice small" }, "Suspending Premium only removes Premium features for that shop. The shop, its products, orders, customer access and Verified status are untouched."),
+    entitlements.length ? entitlements.map(e => h("div", { class: "item" }, h("div", { class: "row between" }, h("b", {}, e.name), h("span", { class: "row" }, statusBadge(e.status), e.premium_suspended ? h("span", { class: "badge bad" }, "Premium suspended") : null)), h("div", { class: "muted small" }, `${e.uid} · owner ${e.owner_username} · ${e.premium_lifetime ? "Lifetime" : e.premium_until ? "until " + date(e.premium_until) : "no active plan"} · ${e.unused_keys} unused key(s)`),
+      h("button", { class: "button sm ghost", onclick: act(() => api(`/api/admin/shops/${e.id}/premium-suspended`, { method: "POST", body: { suspended: !e.premium_suspended } }), "Updated.") }, e.premium_suspended ? "Restore Premium" : "Suspend Premium"))) : empty("No Premium entitlements yet."));
+}
+async function oReports() {
+  const { reports } = await api("/api/admin/reports");
+  const rv = (r, status) => h("button", { class: "button sm ghost", onclick: act(async () => { const note = status === "under_review" ? "" : prompt("Internal note:") || ""; await api(`/api/admin/reports/${r.id}/review`, { method: "POST", body: { status, note } }); }, "Report updated.") }, label(status));
+  return h("div", { class: "stack" }, h("div", { class: "notice small" }, "Reports never suspend anything automatically. Use Registered Shops or Shop Owners to act, then close the report here."),
+    reports.length ? reports.map(r => h("article", { class: "item" }, h("div", { class: "row between" }, h("b", {}, `${r.reference} — ${r.target_type}: ${r.target_name || "removed"}`), statusBadge(r.status)), h("div", { class: "muted small" }, `${label(r.category)} · by ${r.reporter} · ${date(r.created_at)}`), h("p", {}, r.description), r.internal_note && h("div", { class: "notice small" }, r.internal_note),
+      ["submitted", "under_review"].includes(r.status) && h("div", { class: "row" }, r.status === "submitted" && rv(r, "under_review"), rv(r, "actioned"), rv(r, "dismissed")))) : empty("No reports."));
+}
+async function oSupport() {
+  const { requests } = await api("/api/admin/support");
+  const rv = (q, status) => h("button", { class: "button sm ghost", onclick: act(async () => { const note = status === "in_review" ? "" : prompt("Message to the user (they can see this):") || ""; await api(`/api/admin/support/${q.id}/respond`, { method: "POST", body: { status, note } }); }, "Updated.") }, label(status));
+  return h("div", { class: "stack" }, requests.length ? requests.map(q => h("article", { class: "item" }, h("div", { class: "row between" }, h("b", {}, `${q.reference} — ${label(q.kind)}`), statusBadge(q.status)), h("div", { class: "muted small" }, `${q.username}${q.order_reference ? " · order " + q.order_reference : ""}${q.shop_name ? " · shop " + q.shop_name : ""} · ${date(q.created_at)}`), h("b", {}, q.subject), h("p", {}, q.message), q.staff_note && h("div", { class: "notice small" }, q.staff_note),
+    ["open", "in_review"].includes(q.status) && h("div", { class: "row" }, q.status === "open" && rv(q, "in_review"), rv(q, "resolved"), rv(q, "closed")))) : empty("No support requests."));
+}

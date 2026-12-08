@@ -1,0 +1,156 @@
+import type { Env, AuthUser } from "./types";
+import { json, error, requireUser, assertSameOrigin } from "./security";
+import * as Auth from "./auth";
+import * as Profiles from "./profiles";
+import * as Market from "./marketplace";
+import * as Shops from "./shops";
+import * as Loyalty from "./loyalty";
+import * as Orders from "./orders";
+import * as Premium from "./premium";
+import * as Admin from "./admin";
+import * as Support from "./support";
+import { processProofDeletions, housekeeping, processObjectCleanup } from "./retention";
+
+async function route(request: Request, env: Env): Promise<Response> {
+  const url = new URL(request.url), method = request.method;
+  const seg = url.pathname.split("/").filter(Boolean);           // e.g. ["api","shops","shp_1","products"]
+  const [root, a, b, c, d] = seg;
+
+  // Anything that is not the API or media is a static page (SPA); the assets layer normally handles this first.
+  if (root !== "api" && root !== "media") return env.ASSETS.fetch(request);
+
+  if (root === "media") return method === "GET" && a === "shop" && seg.length === 4 ? Shops.serveMedia(env, b, c) : error("Not found.", 404);
+
+  /* ---- public ---- */
+  if (method === "GET" && a === "profiles") return Profiles.getProfile(env, seg.slice(2).join("/"));
+  if (method === "GET" && a === "marketplace") {
+    if (b === "shops" && seg.length === 3) return Market.listShops(env, url);
+    if (b === "shops" && seg.length === 4) return Market.shopDetail(env, c, await requireUser(request, env));
+    if (b === "stats") return Market.stats(env);
+  }
+  if (method === "POST" && a === "auth" && b === "register") return Auth.register(request, env);
+  if (method === "POST" && a === "auth" && b === "login") return Auth.login(request, env);
+  if (method === "POST" && a === "auth" && b === "logout") return Auth.logout(request, env);
+  if (method === "POST" && a === "auth" && b === "recover") return Auth.recover(request, env);
+  if (method === "POST" && a === "bootstrap" && b === "owner") return Admin.bootstrapOwner(request, env);
+  if (method === "GET" && a === "setup" && b === "status") {
+    const n = await env.DB.prepare("SELECT COUNT(*) AS n FROM accounts WHERE role='platform_owner'").first<{ n: number }>();
+    return json({ configured: !!env.BOOTSTRAP_SECRET, ownerExists: (n?.n ?? 0) > 0 });
+  }
+
+  /* ---- authenticated ---- */
+  const user = await requireUser(request, env);
+  if (method === "GET" && a === "auth" && b === "me") return user ? json({ user }) : error("Authentication required.", 401);
+  if (!user) return error("Authentication required.", 401);
+  if (method !== "GET" && !assertSameOrigin(request)) return error("Invalid request origin.", 403);
+  return authed(request, env, user, method, seg);
+}
+
+async function authed(request: Request, env: Env, user: AuthUser, method: string, seg: string[]): Promise<Response> {
+  const [, a, b, c, d, e] = seg, n = seg.length;
+  const is = (m: string, ...parts: (string | null)[]) => method === m && n === parts.length + 1 && parts.every((p, i) => p === null || seg[i + 1] === p);
+
+  /* applications */
+  if (is("GET", "applications", "mine")) return Shops.myApplications(env, user);
+  if (is("POST", "applications")) return Shops.submitApplication(request, env, user);
+  if (is("POST", "applications", null, "withdraw")) return Shops.withdrawApplication(env, user, b);
+  if (is("POST", "applications", null, "resubmit")) return Shops.resubmitApplication(request, env, user, b);
+
+  /* shop owner */
+  if (is("GET", "shops", "mine")) return Shops.listMyShops(env, user);
+  if (a === "shops" && b && b !== "mine") {
+    if (is("GET", "shops", b, "overview")) return Shops.shopOverview(env, user, b);
+    if (is("GET", "shops", b, "products")) return Shops.listProducts(env, user, b);
+    if (is("POST", "shops", b, "products")) return Shops.createProduct(request, env, user, b);
+    if (is("PATCH", "shops", b, "products", null)) return Shops.updateProduct(request, env, user, b, d);
+    if (is("GET", "shops", b, "orders")) return Orders.shopOrders(env, user, b);
+    if (is("GET", "shops", b, "customers")) return Shops.listCustomers(env, user, b);
+    if (is("GET", "shops", b, "discounts")) return Shops.listDiscounts(env, user, b);
+    if (is("POST", "shops", b, "discounts")) return Shops.createDiscount(request, env, user, b);
+    if (is("PATCH", "shops", b, "discounts", null)) return Shops.setDiscountActive(request, env, user, b, d);
+    if (is("DELETE", "shops", b, "discounts", null)) return Shops.deleteDiscount(env, user, b, d);
+    if (is("GET", "shops", b, "loyalty")) return Loyalty.getLoyalty(env, user, b);
+    if (is("PUT", "shops", b, "loyalty")) return Loyalty.setLoyaltySettings(request, env, user, b);
+    if (is("POST", "shops", b, "loyalty", "tiers")) return Loyalty.createTier(request, env, user, b);
+    if (is("PATCH", "shops", b, "loyalty", "tiers", null)) return Loyalty.updateTier(request, env, user, b, e);
+    if (is("DELETE", "shops", b, "loyalty", "tiers", null)) return Loyalty.deleteTier(env, user, b, e);
+    if (is("PUT", "shops", b, "profile")) return Shops.updateProfile(request, env, user, b);
+    if (is("PUT", "shops", b, "settings")) return Shops.updateSettings(request, env, user, b);
+    if (is("POST", "shops", b, "media", null)) return Shops.uploadMedia(request, env, user, b, d);
+    if (is("DELETE", "shops", b, "media", null)) return Shops.deleteMedia(env, user, b, d);
+  }
+
+  /* orders */
+  if (is("GET", "orders", "mine")) return Orders.myOrders(env, user);
+  if (is("POST", "orders", "preview")) return Orders.previewOrder(request, env, user);
+  if (is("POST", "orders")) return Orders.createOrder(request, env, user);
+  if (is("GET", "orders", null, "items")) return Orders.orderItems(env, user, b);
+  if (is("POST", "orders", null, "status")) return Orders.updateOrderStatus(request, env, user, b);
+  if (is("POST", "payment-proofs")) return Orders.uploadPaymentProof(request, env, user);
+  if (is("GET", "payment-proofs", null)) return Orders.viewPaymentProof(env, user, b);
+  if (is("GET", "orders", null, "proofs")) return Orders.listProofs(env, user, b);
+
+  /* reports, support, tracking (each user only ever sees their own records) */
+  if (is("POST", "reports")) return Support.submitReport(request, env, user);
+  if (is("GET", "reports", "mine")) return Support.myReports(env, user);
+  if (is("POST", "support")) return Support.submitSupport(request, env, user);
+  if (is("GET", "support", "mine")) return Support.mySupport(env, user);
+  if (is("GET", "track", null)) return Support.track(env, user, b);
+
+  /* premium */
+  if (is("GET", "premium", "info")) return Premium.premiumInfo(env);
+  if (is("GET", "premium", "requests")) return Premium.myPremiumRequests(env, user);
+  if (is("POST", "premium", "requests")) return Premium.createPremiumRequest(request, env, user);
+  if (is("POST", "premium", "redeem")) return Premium.redeemPremiumKey(request, env, user);
+
+  /* platform owner only */
+  if (a === "admin") {
+    if (user.role !== "platform_owner") return error("Not found.", 404);
+    const url = new URL(request.url);
+    if (is("GET", "admin", "overview")) return Admin.overview(env);
+    if (is("GET", "admin", "users")) return Admin.listUsers(env, url);
+    if (is("POST", "admin", "users", null, "status")) return Admin.setUserStatus(request, env, user, c);
+    if (is("GET", "admin", "orders")) return Admin.listOrders(env, url);
+    if (is("GET", "admin", "shops", null, "products")) return Admin.shopProducts(env, c);
+    if (is("POST", "admin", "products", null, "moderate")) return Admin.moderateProduct(request, env, user, c);
+    if (is("GET", "admin", "reports")) return Admin.listReports(env);
+    if (is("POST", "admin", "reports", null, "review")) return Admin.reviewReport(request, env, user, c);
+    if (is("GET", "admin", "support")) return Admin.listSupport(env);
+    if (is("POST", "admin", "support", null, "respond")) return Admin.respondSupport(request, env, user, c);
+    if (is("GET", "admin", "r2")) return Admin.r2Status(env);
+    if (is("GET", "admin", "entitlements")) return Premium.listEntitlements(env);
+    if (is("POST", "admin", "premium-requests", null, "reissue-key")) return Premium.reissueKey(env, user, c);
+    if (is("GET", "admin", "applications")) return Shops.ownerApplications(env);
+    if (is("POST", "admin", "applications", null, "review")) return Shops.reviewApplication(request, env, user, c);
+    if (is("GET", "admin", "shops")) return Admin.listShops(env);
+    if (is("POST", "admin", "shops", null, "verified")) return Admin.setVerified(request, env, user, c);
+    if (is("POST", "admin", "shops", null, "premium-suspended")) return Admin.setPremiumSuspended(request, env, user, c);
+    if (is("POST", "admin", "shops", null, "status")) return Admin.setShopStatus(request, env, user, c);
+    if (is("GET", "admin", "premium-requests")) return Premium.listPremiumRequests(env);
+    if (is("POST", "admin", "premium-requests", null, "review")) return Premium.reviewPremiumRequest(request, env, user, c);
+    if (is("POST", "admin", "premium-requests", null, "revoke-key")) return Premium.revokeKeys(env, user, c);
+    if (is("GET", "admin", "settings")) return Admin.getSettings(env);
+    if (is("POST", "admin", "settings")) return Admin.setSetting(request, env, user);
+    if (is("GET", "admin", "audit")) return Admin.auditList(env);
+  }
+  return error("Not found.", 404);
+}
+
+export default {
+  async fetch(request: Request, env: Env): Promise<Response> {
+    try {
+      const response = await route(request, env);
+      const headers = new Headers(response.headers);
+      headers.set("x-content-type-options", "nosniff");
+      headers.set("referrer-policy", "strict-origin-when-cross-origin");
+      if (!headers.has("content-security-policy")) headers.set("content-security-policy", "default-src 'none'; frame-ancestors 'none'");
+      return new Response(response.body, { status: response.status, statusText: response.statusText, headers });
+    } catch (e) {
+      console.error("Request failed", String(e));
+      return error("An unexpected error occurred.", 500);
+    }
+  },
+  async scheduled(_event: ScheduledEvent, env: Env, ctx: ExecutionContext) {
+    ctx.waitUntil(Promise.all([processProofDeletions(env), processObjectCleanup(env), housekeeping(env)]));
+  }
+};

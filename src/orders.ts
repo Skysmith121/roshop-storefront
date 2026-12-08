@@ -1,0 +1,208 @@
+import type { Env, AuthUser } from "./types";
+import { json, error, id, makeRef, audit, readJson, rateLimit, activeBucket } from "./security";
+import { proofType } from "./images";
+import { computeQuote, recomputeLoyalty } from "./loyalty";
+
+/** Allowed order status transitions. Completed orders can only be refunded; closed orders never reopen. */
+const NEXT: Record<string, string[]> = {
+  pending: ["processing", "cancelled", "rejected"],
+  awaiting_payment: ["processing", "cancelled", "rejected"],
+  payment_review: ["processing", "cancelled", "rejected"],
+  processing: ["completed", "cancelled", "rejected"],
+  completed: ["refunded"],
+  cancelled: [], rejected: [], refunded: []
+};
+const CUSTOMER_CANCELLABLE = ["pending", "awaiting_payment", "payment_review"];
+const PRE_COMPLETION = ["pending", "awaiting_payment", "payment_review", "processing"];
+
+async function loadShopForOrder(env: Env, shopId: unknown) {
+  if (typeof shopId !== "string") return null;
+  return env.DB.prepare("SELECT id,owner_account_id,accepting_orders,payment_instructions FROM shops WHERE id=? AND status='active'").bind(shopId).first<any>();
+}
+
+export async function previewOrder(request: Request, env: Env, user: AuthUser) {
+  const b = await readJson(request);
+  const shop = await loadShopForOrder(env, b?.shopId);
+  if (!shop) return error("Shop unavailable.", 404);
+  const q = await computeQuote(env, shop.id, user.id, b.items);
+  if ("error" in q) return error(q.error as string, 409);
+  return json({ subtotalMinor: q.subtotal, discountMinor: q.discount, totalMinor: q.total, breakdown: q.breakdown, currency: "PHP", acceptingOrders: !!shop.accepting_orders });
+}
+
+const KEY = /^[A-Za-z0-9_-]{8,80}$/;
+function orderOut(o: any, paymentInstructions: string, replayed = false) {
+  return { ok: true, replayed, orderId: o.id, reference: o.reference, subtotalMinor: o.subtotal_minor, discountMinor: o.discount_minor, totalMinor: o.total_minor, breakdown: JSON.parse(o.discount_breakdown || "[]"), currency: "PHP", status: o.status, paymentInstructions };
+}
+
+/**
+ * One shop per order. A multi-shop cart is split by the client into one call per shop (sharing a checkoutGroup).
+ * Safeguards: the Worker recomputes everything; a client total that differs is rejected with the new quote (reconfirmation);
+ * an idempotency key makes retries and double-clicks return the same order instead of creating another.
+ */
+export async function createOrder(request: Request, env: Env, user: AuthUser) {
+  const b = await readJson(request);
+  const shop = await loadShopForOrder(env, b?.shopId);
+  if (!shop) return error("Shop unavailable.", 404);
+  const key = typeof b.idempotencyKey === "string" && KEY.test(b.idempotencyKey) ? b.idempotencyKey : null;
+  const group = typeof b.checkoutGroup === "string" && KEY.test(b.checkoutGroup) ? b.checkoutGroup : null;
+  if (!key) return error("Missing checkout key. Please refresh and try again.");
+  const prior = await env.DB.prepare("SELECT * FROM orders WHERE customer_account_id=? AND idempotency_key=?").bind(user.id, key).first<any>();
+  if (prior) return prior.shop_id === shop.id ? json(orderOut(prior, shop.payment_instructions, true)) : error("This checkout key was already used.", 409);
+  if (!shop.accepting_orders) return error("This shop is not accepting orders right now.", 409);
+  if (shop.owner_account_id === user.id) return error("You cannot place orders in your own shop.", 403);
+  if (!await rateLimit(env, "order:" + user.id, 30, 3600)) return error("Too many orders. Try again later.", 429);
+  const q = await computeQuote(env, shop.id, user.id, b.items);
+  if ("error" in q) return error(q.error as string, 409);
+  if (Number.isSafeInteger(b.expectedTotalMinor) && b.expectedTotalMinor !== q.total)
+    return json({ error: "The price changed. Please review the updated total and confirm again.", code: "TOTAL_CHANGED", quote: { subtotalMinor: q.subtotal, discountMinor: q.discount, totalMinor: q.total, breakdown: q.breakdown } }, 409);
+  const lines = q.lines!;
+
+  // Reserve stock with conditional updates so two buyers can never oversell the last unit.
+  const reserved: { productId: string; qty: number }[] = [];
+  const release = () => env.DB.batch(reserved.map(r => env.DB.prepare("UPDATE products SET stock=stock+? WHERE id=? AND stock IS NOT NULL").bind(r.qty, r.productId)));
+  for (const l of lines) {
+    if (l.stock === null) continue;
+    const r = await env.DB.prepare("UPDATE products SET stock=stock-? WHERE id=? AND shop_id=? AND stock IS NOT NULL AND stock>=?").bind(l.quantity, l.productId, shop.id, l.quantity).run();
+    if (!r.meta.changes) { if (reserved.length) await release(); return error(`Not enough stock for ${l.name}.`, 409); }
+    reserved.push({ productId: l.productId, qty: l.quantity });
+  }
+  const orderId = id("ord_"), ref = makeRef("SF-");
+  try {
+    await env.DB.batch([
+      env.DB.prepare("INSERT INTO orders(id,reference,shop_id,customer_account_id,status,subtotal_minor,discount_minor,total_minor,discount_breakdown,idempotency_key,checkout_group,loyalty_tier_snapshot) VALUES(?,?,?,?,'awaiting_payment',?,?,?,?,?,?,?)")
+        .bind(orderId, ref, shop.id, user.id, q.subtotal, q.discount, q.total, JSON.stringify(q.breakdown), key, group, q.tierName),
+      ...lines.map(l => env.DB.prepare("INSERT INTO order_items(id,order_id,product_id,product_name_snapshot,unit_price_minor,quantity,line_total_minor) VALUES(?,?,?,?,?,?,?)").bind(id("itm_"), orderId, l.productId, l.name, l.unitPrice, l.quantity, l.lineTotal))
+    ]);
+  } catch {
+    if (reserved.length) await release();
+    const raced = await env.DB.prepare("SELECT * FROM orders WHERE customer_account_id=? AND idempotency_key=?").bind(user.id, key).first<any>();
+    if (raced) return json(orderOut(raced, shop.payment_instructions, true));
+    return error("Could not place the order. Please try again.", 500);
+  }
+  await audit(env, user.id, "order.create", "order", orderId, "success", { reference: ref });
+  const created = await env.DB.prepare("SELECT * FROM orders WHERE id=?").bind(orderId).first<any>();
+  return json(orderOut(created, shop.payment_instructions), 201);
+}
+
+const ORDER_COLS = "o.id,o.reference,o.status,o.payment_status,o.subtotal_minor,o.discount_minor,o.total_minor,o.currency,o.discount_breakdown,o.created_at,o.completed_at";
+export async function myOrders(env: Env, user: AuthUser) {
+  const rows = await env.DB.prepare(`SELECT ${ORDER_COLS},s.name AS shop_name,s.uid AS shop_uid,s.payment_instructions,s.proof_required FROM orders o JOIN shops s ON s.id=o.shop_id WHERE o.customer_account_id=? ORDER BY o.created_at DESC LIMIT 100`).bind(user.id).all();
+  return json({ orders: rows.results, proofsEnabled: !!await activeBucket(env, "proofs") });
+}
+export async function shopOrders(env: Env, user: AuthUser, shopId: string) {
+  const shop = await env.DB.prepare("SELECT id FROM shops WHERE id=? AND owner_account_id=?").bind(shopId, user.id).first();
+  if (!shop) return error("Shop not found.", 404);
+  const rows = await env.DB.prepare(`SELECT ${ORDER_COLS},a.username AS customer_username FROM orders o JOIN accounts a ON a.id=o.customer_account_id WHERE o.shop_id=? ORDER BY o.created_at DESC LIMIT 200`).bind(shopId).all();
+  return json({ orders: rows.results });
+}
+export async function orderItems(env: Env, user: AuthUser, orderId: string) {
+  const o = await env.DB.prepare("SELECT o.customer_account_id,s.owner_account_id FROM orders o JOIN shops s ON s.id=o.shop_id WHERE o.id=?").bind(orderId).first<any>();
+  if (!o || (o.customer_account_id !== user.id && o.owner_account_id !== user.id)) return error("Order not found.", 404);
+  const rows = await env.DB.prepare("SELECT product_name_snapshot AS name,unit_price_minor,quantity,line_total_minor FROM order_items WHERE order_id=?").bind(orderId).all();
+  return json({ items: rows.results });
+}
+
+export async function updateOrderStatus(request: Request, env: Env, user: AuthUser, orderId: string) {
+  const b = await readJson(request);
+  if (!b || typeof b.status !== "string") return error("Invalid order status.");
+  const order = await env.DB.prepare("SELECT o.*,s.owner_account_id,s.proof_required FROM orders o JOIN shops s ON s.id=o.shop_id WHERE o.id=?").bind(orderId).first<any>();
+  const isShop = order && order.owner_account_id === user.id, isBuyer = order && order.customer_account_id === user.id;
+  if (!order || (!isShop && !isBuyer)) return error("Order not found.", 404);
+  if (!(NEXT[order.status] ?? []).includes(b.status)) return error(`An order that is ${order.status.replace("_", " ")} cannot be changed to ${b.status}.`, 409);
+  if (!isShop && !(b.status === "cancelled" && CUSTOMER_CANCELLABLE.includes(order.status))) return error("You can only cancel an order that has not been paid.", 403);
+
+  // When the shop requires proof (only possible while R2 is enabled), payment cannot be confirmed before a proof was submitted.
+  if (b.status === "processing" && order.proof_required && order.status !== "payment_review" && await activeBucket(env, "proofs"))
+    return error("This shop requires payment proof. Wait for the customer to submit it.", 409);
+  const paymentStatus = b.status === "processing" ? "approved" : b.status === "refunded" ? "refunded" : b.status === "rejected" && order.payment_status !== "approved" ? "rejected" : order.payment_status;
+  const upd = await env.DB.prepare(`UPDATE orders SET status=?,payment_status=?,completed_at=CASE WHEN ?1='completed' THEN datetime('now') ELSE completed_at END,updated_at=datetime('now') WHERE id=? AND status=?`)
+    .bind(b.status, paymentStatus, orderId, order.status).run();
+  if (!upd.meta.changes) return error("This order was just updated. Refresh and try again.", 409);
+
+  // Return reserved stock when an unfinished order is cancelled/rejected.
+  if (["cancelled", "rejected"].includes(b.status) && PRE_COMPLETION.includes(order.status)) {
+    const items = (await env.DB.prepare("SELECT product_id,quantity FROM order_items WHERE order_id=? AND product_id IS NOT NULL").bind(orderId).all<any>()).results;
+    if (items.length) await env.DB.batch(items.map(i => env.DB.prepare("UPDATE products SET stock=stock+? WHERE id=? AND stock IS NOT NULL").bind(i.quantity, i.product_id)));
+  }
+  // Loyalty only counts completed orders; recompute on completion and on refund of a completed order.
+  if (b.status === "completed" || b.status === "refunded") await recomputeLoyalty(env, order.shop_id, order.customer_account_id);
+  await queueProofDeletion(env, orderId, b.status);
+  if (b.status === "completed") await deleteProofsNow(env, orderId);
+  await audit(env, user.id, "order.status_update", "order", orderId, "success", { from: order.status, to: b.status });
+  return json({ ok: true, status: b.status });
+}
+
+/**
+ * Payment-proof retention policy:
+ *  - Completed: delete immediately (queued; scheduled worker retries until R2 confirms).
+ *  - Cancelled / Rejected / Refunded: keep 30 days for dispute and bookkeeping, then delete.
+ *  - Disputed (an open dispute support request on the order): proof deletion is HELD until the dispute is resolved or closed.
+ *    Completed orders are never held: the proof is deleted regardless.
+ */
+async function queueProofDeletion(env: Env, orderId: string, status: string) {
+  const delay = status === "completed" ? "+0 seconds" : ["cancelled", "rejected", "refunded"].includes(status) ? "+30 days" : null;
+  if (!delay) return;
+  const proofs = (await env.DB.prepare("SELECT id,object_key FROM payment_proofs WHERE order_id=? AND deletion_status IN ('active','failed')").bind(orderId).all<any>()).results;
+  if (!proofs.length) return;
+  await env.DB.batch(proofs.flatMap(p => [
+    env.DB.prepare("UPDATE payment_proofs SET deletion_status='pending_deletion' WHERE id=?").bind(p.id),
+    env.DB.prepare("INSERT OR IGNORE INTO proof_deletion_jobs(id,proof_id,object_key,next_attempt_at) VALUES(?,?,?,datetime('now',?))").bind(id("del_"), p.id, p.object_key, delay)
+  ]));
+}
+
+/** Completed orders: delete proof objects right away; anything that fails stays queued and is retried by the scheduled worker. */
+async function deleteProofsNow(env: Env, orderId: string) {
+  if (!env.PAYMENT_PROOFS) return;
+  const proofs = (await env.DB.prepare("SELECT id,object_key FROM payment_proofs WHERE order_id=? AND deletion_status<>'deleted'").bind(orderId).all<any>()).results;
+  for (const p of proofs) {
+    try {
+      await env.PAYMENT_PROOFS.delete(p.object_key);
+      await env.DB.batch([
+        env.DB.prepare("UPDATE payment_proofs SET deletion_status='deleted',deleted_at=datetime('now') WHERE id=?").bind(p.id),
+        env.DB.prepare("DELETE FROM proof_deletion_jobs WHERE proof_id=?").bind(p.id)
+      ]);
+    } catch { /* stays queued; retried by the cron job */ }
+  }
+}
+
+/* ---------- payment proofs (private; inactive until the Platform Owner enables R2) ---------- */
+export async function uploadPaymentProof(request: Request, env: Env, user: AuthUser) {
+  const bucket = await activeBucket(env, "proofs");
+  if (!bucket) return error("Payment-proof uploads are not available yet.", 503);
+  if (!await rateLimit(env, "proof:" + user.id, 20, 3600)) return error("Too many uploads. Try again later.", 429);
+  let form: FormData; try { form = await request.formData(); } catch { return error("Invalid upload."); }
+  const orderId = String(form.get("orderId") || ""), file = form.get("file");
+  if (!(file instanceof File) || file.size < 1 || file.size > 3 * 1024 * 1024) return error("Invalid file or file exceeds 3 MB.");
+  const order = await env.DB.prepare("SELECT id,status FROM orders WHERE id=? AND customer_account_id=?").bind(orderId, user.id).first<any>();
+  if (!order || !["awaiting_payment", "payment_review"].includes(order.status)) return error("Order not available for proof submission.", 404);
+  const count = await env.DB.prepare("SELECT COUNT(*) AS n FROM payment_proofs WHERE order_id=? AND deletion_status='active'").bind(orderId).first<{ n: number }>();
+  if ((count?.n ?? 0) >= 3) return error("You can submit up to 3 proofs per order.", 409);
+  const bytes = new Uint8Array(await file.arrayBuffer());
+  const mime = proofType(bytes);                         // decided from the file content, not the declared type
+  if (!mime) return error("Only JPEG, PNG, WebP or PDF files are accepted.");
+  const key = `payment-proofs/${orderId}/${crypto.randomUUID()}`;   // unguessable; only reachable through the authorized endpoint
+  await bucket.put(key, bytes, { httpMetadata: { contentType: mime } });
+  const proofId = id("prf_");
+  try {
+    await env.DB.batch([
+      env.DB.prepare("INSERT INTO payment_proofs(id,order_id,uploaded_by_account_id,object_key,mime_type,size_bytes) VALUES(?,?,?,?,?,?)").bind(proofId, orderId, user.id, key, mime, bytes.length),
+      env.DB.prepare("UPDATE orders SET status='payment_review',payment_status='submitted',updated_at=datetime('now') WHERE id=?").bind(orderId)
+    ]);
+  } catch { await bucket.delete(key).catch(() => {}); return error("Could not save the proof. Please try again.", 500); }
+  await audit(env, user.id, "payment_proof.submit", "order", orderId, "success", { proofId });
+  return json({ ok: true, proofId }, 201);
+}
+export async function listProofs(env: Env, user: AuthUser, orderId: string) {
+  const o = await env.DB.prepare("SELECT o.customer_account_id,s.owner_account_id FROM orders o JOIN shops s ON s.id=o.shop_id WHERE o.id=?").bind(orderId).first<any>();
+  if (!o || (o.customer_account_id !== user.id && o.owner_account_id !== user.id)) return error("Order not found.", 404);
+  const rows = await env.DB.prepare("SELECT id,mime_type,size_bytes,created_at FROM payment_proofs WHERE order_id=? AND deletion_status='active' ORDER BY created_at").bind(orderId).all();
+  return json({ proofs: rows.results });
+}
+export async function viewPaymentProof(env: Env, user: AuthUser, proofId: string) {
+  if (!env.PAYMENT_PROOFS) return error("Proof storage unavailable.", 503);
+  const proof = await env.DB.prepare(`SELECT p.*,o.customer_account_id,s.owner_account_id FROM payment_proofs p JOIN orders o ON o.id=p.order_id JOIN shops s ON s.id=o.shop_id WHERE p.id=?`).bind(proofId).first<any>();
+  if (!proof || (proof.customer_account_id !== user.id && proof.owner_account_id !== user.id) || proof.deletion_status !== "active") return error("Proof not found.", 404);
+  const obj = await env.PAYMENT_PROOFS.get(proof.object_key);
+  if (!obj) return error("Proof not found.", 404);
+  return new Response(obj.body, { headers: { "content-type": proof.mime_type, "cache-control": "private, no-store", "x-content-type-options": "nosniff", "content-disposition": "inline", "content-security-policy": "default-src 'none'; sandbox" } });
+}
