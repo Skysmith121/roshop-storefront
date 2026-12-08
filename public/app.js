@@ -1,5 +1,6 @@
 import { state, api, h, money, date, label, ICON, nodesOnly, offeringBadge, toast, loading, empty, errorPanel, go, USERNAME_PATTERN, USERNAME_HINT, checkUsername, verifiedBadge, premiumBadge, officialBadge, statusBadge, logoEl, bannerEl, shopBadges, shopCard, form, say, secretPanel } from "./core.js";
 import { dashboardPage, ownerPage } from "./dashboard.js";
+import { notificationsPage } from "./notifications.js";
 import { cart, mountCheckout, buildGroup, cartPage } from "./checkout.js";
 import { mountWidget, helpPage } from "./assistant/core/index.js";
 import { STEPS, CATS as ASSIST_CATS, validateAnswer } from "./assistant/applications/steps.js";
@@ -20,6 +21,7 @@ function renderNav() {
     me && me.role !== "platform_owner" && link("/dashboard", me.role === "shop_owner" ? "My shops" : "Sell on StoreFront"),
     !me && link("/apply", "Sell on StoreFront"),
     me && link("/orders", "My orders"),
+    me && link("/notifications", state.unread ? `Notifications (${state.unread})` : "Notifications"),
     link("/cart", cart.count() ? `Cart (${cart.count()})` : "Cart"),
     link("/help", "Help"),
     me?.role === "platform_owner" && link("/owner", "Owner panel"),
@@ -37,17 +39,25 @@ document.addEventListener("click", e => {
 window.addEventListener("popstate", () => state.render());
 window.addEventListener("cartchange", () => renderNav());
 
+/** Keeps the unread badge in the nav fresh without blocking page loads. */
+async function refreshUnread() {
+  let n = 0;
+  if (state.me) { try { n = (await api("/api/notifications/unread-count")).count; } catch { return; } }
+  if (n !== state.unread) { state.unread = n; renderNav(); }
+}
+state.refreshUnread = refreshUnread;
+
 async function loadMe() { try { state.me = (await api("/api/auth/me")).user; } catch { state.me = null; } }
 
 /* ---------- router ---------- */
 const routes = [
   [/^\/$/, home], [/^\/shop\/(RS[A-Z0-9]{10})$/, shopPage], [/^\/profile\/(.+)$/, profilePage],
   [/^\/login$/, loginPage], [/^\/register$/, registerPage], [/^\/recover$/, recoverPage], [/^\/account$/, accountPage],
-  [/^\/apply(?:\/(APP-[A-Z0-9]+))?$/, applyPage], [/^\/orders$/, ordersPage], [/^\/cart$/, () => cartPage(show)], [/^\/help$/, () => helpPage(show)], [/^\/setup$/, setupPage],
+  [/^\/apply(?:\/(APP-[A-Z0-9]+))?$/, applyPage], [/^\/orders$/, ordersPage], [/^\/notifications$/, () => state.me ? notificationsPage(show) : needLogin()], [/^\/cart$/, () => cartPage(show)], [/^\/help$/, () => helpPage(show)], [/^\/setup$/, setupPage],
   [/^\/dashboard(?:\/([^/]+))?(?:\/([a-z]+))?$/, (a, b) => dashboardPage(show, a, b)], [/^\/owner(?:\/([a-z]+))?$/, a => ownerPage(show, a)]
 ];
 state.render = async () => {
-  renderNav(); show(loading()); window.scrollTo(0, 0);
+  renderNav(); refreshUnread(); show(loading()); window.scrollTo(0, 0);
   const path = location.pathname.replace(/\/+$/, "") || "/";
   for (const [re, fn] of routes) {
     const m = re.exec(path); if (!m) continue;

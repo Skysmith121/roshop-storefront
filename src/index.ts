@@ -7,6 +7,7 @@ import * as Shops from "./shops";
 import * as Loyalty from "./loyalty";
 import * as Orders from "./orders";
 import * as Premium from "./premium";
+import * as Notifications from "./notifications";
 import * as Admin from "./admin";
 import * as Support from "./support";
 import { processProofDeletions, housekeeping, processObjectCleanup } from "./retention";
@@ -103,6 +104,12 @@ async function authed(request: Request, env: Env, user: AuthUser, method: string
   if (is("POST", "premium", "requests")) return Premium.createPremiumRequest(request, env, user);
   if (is("POST", "premium", "redeem")) return Premium.redeemPremiumKey(request, env, user);
 
+  /* notifications inbox (own records only) */
+  if (is("GET", "notifications")) return Notifications.listNotifications(env, user);
+  if (is("GET", "notifications", "unread-count")) return Notifications.unreadCount(env, user);
+  if (is("POST", "notifications", null, "read")) return Notifications.markRead(env, user, b);
+  if (is("POST", "notifications", null, "activate")) return Notifications.activateFromNotification(env, user, b);
+
   /* platform owner only */
   if (a === "admin") {
     if (user.role !== "platform_owner") return error("Not found.", 404);
@@ -129,6 +136,9 @@ async function authed(request: Request, env: Env, user: AuthUser, method: string
     if (is("GET", "admin", "premium-requests")) return Premium.listPremiumRequests(env);
     if (is("POST", "admin", "premium-requests", null, "review")) return Premium.reviewPremiumRequest(request, env, user, c);
     if (is("POST", "admin", "premium-requests", null, "revoke-key")) return Premium.revokeKeys(env, user, c);
+    if (is("GET", "admin", "premium-keys")) return Premium.listKeys(env);
+    if (is("POST", "admin", "premium-keys")) return Premium.generateKeys(request, env, user);
+    if (is("POST", "admin", "premium-keys", null, "revoke")) return Premium.revokeKey(env, user, c);
     if (is("GET", "admin", "settings")) return Admin.getSettings(env);
     if (is("POST", "admin", "settings")) return Admin.setSetting(request, env, user);
     if (is("GET", "admin", "audit")) return Admin.auditList(env);

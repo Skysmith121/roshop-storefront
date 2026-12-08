@@ -63,7 +63,7 @@ export function go(path, replace = false) {
 export const verifiedBadge = () => h("span", { class: "badge verified", title: "Verified by RoShop StoreFront" }, "✔ Verified");
 export const premiumBadge = () => h("span", { class: "badge premium", title: "Premium Subscriber" }, "★ Premium");
 export const officialBadge = () => h("span", { class: "badge official" }, "✔ Official");
-const TONE = { approved: "ok", completed: "ok", active: "ok", processing: "warn", pending_approval: "warn", under_review: "warn", requires_changes: "warn", awaiting_payment: "warn", payment_review: "warn", pending: "warn", rejected: "bad", cancelled: "bad", refunded: "bad", withdrawn: "", suspended: "bad" };
+const TONE = { approved: "ok", completed: "ok", active: "ok", processing: "warn", pending_approval: "warn", under_review: "warn", requires_changes: "warn", awaiting_payment: "warn", payment_review: "warn", pending: "warn", rejected: "bad", cancelled: "bad", refunded: "bad", withdrawn: "", suspended: "bad", unused: "warn", redeemed: "ok", activated: "ok", expired: "bad", revoked: "bad", failed: "bad" };
 export const statusBadge = s => h("span", { class: "badge " + (TONE[s] ?? "") }, label(s));
 
 /* ---- shop visuals (built-in logo/colors for Free, uploads for Premium) ---- */
