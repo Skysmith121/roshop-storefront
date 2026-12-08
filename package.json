@@ -14,7 +14,7 @@
     "argon2-wasm-edge": "^1.0.23"
   },
   "devDependencies": {
-    "@cloudflare/workers-types": "^4.20261201.0",
+    "@cloudflare/workers-types": "^4.0.0",
     "typescript": "^5.9.3",
     "wrangler": "^4.50.0"
   }
