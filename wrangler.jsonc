@@ -30,7 +30,7 @@
   "triggers": { "crons": ["*/5 * * * *"] },
   "vars": {
     "APP_NAME": "RoShop StoreFront",
-    "ENABLE_PAYMENT_PROOF_UPLOADS": "false",
+    "ENABLE_PAYMENT_PROOF_UPLOADS": "true",
     "ENABLE_R2_UPLOADS": "false"
   }
 }
