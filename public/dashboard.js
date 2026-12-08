@@ -133,17 +133,87 @@ async function upgrade(shop) {
 
 /* ===================== Platform Owner panel ===================== */
 const OWNER_TABS = [["overview", "Overview"], ["applications", "Shop Applications"], ["shops", "Registered Shops"], ["customers", "Customers"], ["owners", "Shop Owners"], ["orders", "Orders"], ["entitlements", "Premium Management"], ["premium", "Purchase Requests"], ["reports", "Reports & Moderation"], ["support", "Support Requests"], ["settings", "Platform Settings"], ["audit", "Audit Logs"]];
+/* ---- Owner sidebar (visual navigation only; every destination below already exists) ---- */
+const SVG_NS = "http://www.w3.org/2000/svg";
+const PATHS = {
+  home: ["M3 11l9-8 9 8", "M5 10v10h5v-6h4v6h5V10"],
+  applications: ["M6 3h9l4 4v14H6z", "M14 3v5h5", "M9 13h6M9 17h6"],
+  shops: ["M5 8h14l-1 12H6z", "M9 8V6a3 3 0 0 1 6 0v2"],
+  customers: ["M9 11a3.5 3.5 0 1 0 0-7 3.5 3.5 0 0 0 0 7z", "M2.5 20c0-3.3 2.9-5.5 6.5-5.5s6.5 2.2 6.5 5.5", "M16 4.5a3.5 3.5 0 0 1 0 6.5", "M18 14.8c2 .6 3.5 2.3 3.5 5.2"],
+  owners: ["M12 3l8 3v6c0 4.5-3.2 7.8-8 9-4.8-1.2-8-4.5-8-9V6z", "M9 12l2 2 4-4"],
+  orders: ["M3 4h2l2.4 11h10.2L20 7H6.2", "M9 20a1 1 0 1 0 0-.01M17 20a1 1 0 1 0 0-.01"],
+  premium: ["M3 8l4.5 4L12 5l4.5 7L21 8l-2 11H5z"],
+  receipt: ["M6 3h12v18l-3-2-3 2-3-2-3 2z", "M9 8h6M9 12h6"],
+  bell: ["M6 17v-6a6 6 0 0 1 12 0v6l1.5 2h-15z", "M10 21h4"],
+  support: ["M4 13v-1a8 8 0 0 1 16 0v1", "M4 13h3v5H5a1 1 0 0 1-1-1z", "M20 13h-3v5h2a1 1 0 0 0 1-1z", "M18 18c0 2-2 3-5 3"],
+  flag: ["M5 21V4", "M5 4h12l-2 4 2 4H5"],
+  settings: ["M4 7h10M18 7h2M4 17h2M10 17h10", "M16 7m-2 0a2 2 0 1 0 4 0a2 2 0 1 0-4 0", "M8 17m-2 0a2 2 0 1 0 4 0a2 2 0 1 0-4 0"],
+  audit: ["M9 4h6v3H9z", "M7 5.5H5v15h14v-15h-2", "M9 12h6M9 16h6"],
+  chev: ["M6 9l6 6 6-6"], dbl: ["M11 6l-6 6 6 6M18 6l-6 6 6 6"], menu: ["M4 7h16M4 12h16M4 17h16"], close: ["M6 6l12 12M18 6L6 18"]
+};
+function icon(name, cls = "ico") {
+  const s = document.createElementNS(SVG_NS, "svg");
+  for (const [k, v] of Object.entries({ viewBox: "0 0 24 24", fill: "none", stroke: "currentColor", "stroke-width": "1.8", "stroke-linecap": "round", "stroke-linejoin": "round", "aria-hidden": "true", focusable: "false", class: cls })) s.setAttribute(k, v);
+  for (const d of PATHS[name] || []) { const p = document.createElementNS(SVG_NS, "path"); p.setAttribute("d", d); s.append(p); }
+  return s;
+}
+const store = { get(k, d) { try { const v = localStorage.getItem(k); return v == null ? d : JSON.parse(v); } catch { return d; } }, set(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); } catch { /* storage unavailable: state just won't persist */ } } };
+const TAB_LABEL = Object.fromEntries(OWNER_TABS);
+/* [section key, icon, optional href, optional label]. Same destinations as the old tab bar, plus the existing Notifications page from the main nav. */
+const SIDE_GROUPS = [
+  ["General", [["overview", "home"], ["applications", "applications"], ["shops", "shops"], ["customers", "customers"], ["owners", "owners"], ["orders", "orders"]]],
+  ["Premium", [["entitlements", "premium"], ["premium", "receipt"]]],
+  ["Communications", [["notifications", "bell", "/notifications", "Notifications"], ["support", "support"]]],
+  ["System", [["reports", "flag"], ["settings", "settings"], ["audit", "audit"]]]
+];
+function ownerShell(section, body) {
+  const side = { collapsed: store.get("rs_owner_side", false) === true, groups: store.get("rs_owner_groups", {}) };
+  const shell = h("div", { class: "owner-shell", "data-collapsed": String(side.collapsed), "data-drawer": "closed" });
+  const toggle = h("button", { class: "side-toggle", type: "button", "aria-controls": "owner-side" }, icon("dbl"));
+  const syncToggle = () => { const t = side.collapsed ? "Expand sidebar" : "Collapse sidebar"; toggle.setAttribute("aria-label", t); toggle.title = t; toggle.setAttribute("aria-expanded", String(!side.collapsed)); };
+  syncToggle();
+  toggle.addEventListener("click", () => { side.collapsed = !side.collapsed; shell.dataset.collapsed = String(side.collapsed); store.set("rs_owner_side", side.collapsed); syncToggle(); });
+  const closeBtn = h("button", { class: "side-close", type: "button", "aria-label": "Close menu" }, icon("close"));
+  const menuBtn = h("button", { class: "icon-btn owner-menu", type: "button", "aria-expanded": "false", "aria-controls": "owner-side" }, icon("menu"), h("span", {}, "Menu"));
+  const setDrawer = (open, refocus) => { shell.dataset.drawer = open ? "open" : "closed"; menuBtn.setAttribute("aria-expanded", String(open)); if (open) closeBtn.focus(); else if (refocus) menuBtn.focus(); };
+  menuBtn.addEventListener("click", () => setDrawer(shell.dataset.drawer !== "open"));
+  closeBtn.addEventListener("click", () => setDrawer(false, true));
+  const backdrop = h("div", { class: "side-backdrop", onclick: () => setDrawer(false, true) });
+  const link = ([key, ic, href, text]) => {
+    const t = text || TAB_LABEL[key], cur = !href && key === section;
+    return h("li", {}, h("a", { class: "side-link", href: href || `/owner/${key}`, title: t, "aria-current": cur ? "page" : null }, icon(ic), h("span", { class: "side-label" }, t),
+      href === "/notifications" && state.unread ? h("span", { class: "side-badge" }, String(state.unread)) : null));
+  };
+  const groups = SIDE_GROUPS.map(([name, items], i) => {
+    const open = items.some(([k, , href]) => !href && k === section) || side.groups[name] !== false, gid = "side-g" + i;
+    const grp = h("div", { class: "side-group", "data-open": String(open) });
+    const btn = h("button", { class: "side-group-btn", type: "button", "aria-expanded": String(open), "aria-controls": gid }, h("span", {}, name), icon("chev", "ico chev"));
+    btn.addEventListener("click", () => { const o = grp.dataset.open !== "true"; grp.dataset.open = String(o); btn.setAttribute("aria-expanded", String(o)); side.groups[name] = o; store.set("rs_owner_groups", side.groups); });
+    grp.append(btn, h("div", { class: "side-group-body" }, h("ul", { class: "side-list", id: gid }, items.map(link))));
+    return grp;
+  });
+  const nav = h("nav", { class: "owner-side", id: "owner-side", "aria-label": "Owner panel" }, h("div", { class: "side-head" }, h("span", { class: "side-title" }, "Owner panel"), toggle, closeBtn), groups);
+  nav.addEventListener("click", e => { if (e.target.closest("a")) setDrawer(false); });
+  nav.addEventListener("keydown", e => { if (e.key === "Escape" && shell.dataset.drawer === "open") { e.preventDefault(); setDrawer(false, true); } });
+  const title = TAB_LABEL[section] || "Owner panel";
+  shell.append(nav, backdrop, h("div", { class: "owner-main" },
+    h("div", { class: "owner-bar" }, menuBtn),
+    h("header", { class: "owner-head" }, h("p", { class: "eyebrow" }, "Owner panel"), h("h1", {}, title)),
+    body));
+  return shell;
+}
 export async function ownerPage(show, section = "overview") {
   if (state.me?.role !== "platform_owner") return show(h("div", { class: "section stack narrow" }, h("h1", {}, "Not available"), h("p", { class: "muted" }, "This area is only for the Platform Owner."), h("a", { class: "button", href: "/" }, "Back to marketplace")));
   const body = h("div", { class: "stack" }, loading());
-  show(h("div", { class: "section stack" }, h("h1", {}, "Owner panel"), tabsEl("/owner", OWNER_TABS, section), body));
+  show(ownerShell(section, body));
   const fn = { overview: oOverview, applications: oApplications, shops: oShops, customers: () => oUsers("customer"), owners: () => oUsers("shop_owner"), orders: oOrders, entitlements: oEntitlements, premium: oPremium, reports: oReports, support: oSupport, settings: oSettings, audit: oAudit }[section];
   if (!fn) return body.replaceChildren(empty("Unknown section."));
   try { body.replaceChildren(await fn()); } catch (e) { body.replaceChildren(errorPanel(e, () => state.render())); }
 }
 async function oOverview() {
-  const o = await api("/api/admin/overview"), st = (n, t) => h("div", { class: "stat" }, h("b", {}, n), h("span", {}, t));
-  return h("div", { class: "stats" }, st(o.shops, "Active shops"), st(o.customers, "Customers"), st(o.shopOwners, "Shop owners"), st(o.orders, "Orders"), st(o.pendingApplications, "Applications to review"), st(o.pendingPremiumRequests, "Premium requests"), st(o.openReports, "Open reports"), st(o.openSupport, "Open support requests"));
+  const o = await api("/api/admin/overview");
+  const st = (n, t, ic, tone) => h("div", { class: "stat with-icon" }, h("span", { class: "stat-ico", style: `--tone:var(--${tone})`, "aria-hidden": "true" }, icon(ic)), h("div", {}, h("b", {}, n), h("span", {}, t)));
+  return h("div", { class: "stats" }, st(o.shops, "Active shops", "shops", "accent"), st(o.customers, "Customers", "customers", "gift"), st(o.shopOwners, "Shop owners", "owners", "robux"), st(o.orders, "Orders", "orders", "ok"), st(o.pendingApplications, "Applications to review", "applications", "warn"), st(o.pendingPremiumRequests, "Premium requests", "premium", "warn"), st(o.openReports, "Open reports", "flag", "bad"), st(o.openSupport, "Open support requests", "support", "accent-strong"));
 }
 async function oApplications() {
   const { applications } = await api("/api/admin/applications");
