@@ -23,10 +23,10 @@
   ],
   // Payment-proof uploads (R2) are off by default. Do NOT enable this block until you have created the bucket
   // in the Cloudflare dashboard (R2 > Create bucket > storefront-payment-proofs); a missing bucket fails deployment.
-  // "r2_buckets": [
-  //   { "binding": "PAYMENT_PROOFS", "bucket_name": "storefront-payment-proofs" },
-  //   { "binding": "MEDIA_BUCKET", "bucket_name": "storefront-media" }
-  // ],
+  "r2_buckets": [
+    { "binding": "PAYMENT_PROOFS", "bucket_name": "storefront-payment-proofs" }
+    // { "binding": "MEDIA_BUCKET", "bucket_name": "storefront-media" }
+  ],
   "triggers": { "crons": ["*/5 * * * *"] },
   "vars": {
     "APP_NAME": "RoShop StoreFront",
