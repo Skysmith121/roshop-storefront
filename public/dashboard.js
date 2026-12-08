@@ -1,6 +1,7 @@
 import { state, api, h, money, pesosToMinor, date, label, ICON, toast, loading, empty, errorPanel, go, verifiedBadge, premiumBadge, statusBadge, form, say, copyText } from "./core.js";
+import { shopPromos, staffManager } from "./shoptools.js";
 
-const SECTIONS = [["overview", "Overview"], ["products", "Products"], ["orders", "Orders"], ["customers", "Customers"], ["loyalty", "Loyalty Tiers"], ["profile", "Shop Profile"], ["discounts", "Discounts"], ["settings", "Settings"], ["upgrade", "Upgrade Plan"]];
+const SECTIONS = [["overview", "Overview"], ["products", "Products"], ["orders", "Orders"], ["customers", "Customers"], ["loyalty", "Loyalty Tiers"], ["profile", "Shop Profile"], ["discounts", "Discounts"], ["promos", "Promo Codes"], ["staff", "Staff"], ["settings", "Settings"], ["upgrade", "Upgrade Plan"]];
 const tabsEl = (base, list, current) => h("nav", { class: "tabs", "aria-label": "Sections" }, list.map(([k, t]) => h("a", { href: `${base}/${k}`, "aria-current": k === current ? "page" : null }, t)));
 const act = (fn, ok) => async () => { try { await fn(); if (ok) toast(ok); state.render(); } catch (e) { toast(e.message, true); } };
 const dtLocal = s => (s ? s.slice(0, 16).replace(" ", "T") : "");
@@ -20,7 +21,7 @@ export async function dashboardPage(show, shopId, section) {
     h("div", { class: "row" }, picker, shop.status === "active" && h("a", { class: "button sm ghost", href: `/shop/${shop.uid}` }, "Visit shop"))),
     shop.status !== "active" && h("div", { class: "notice err" }, "This shop is suspended. You can view it but not change it."),
     tabsEl(base, SECTIONS, section), body));
-  const fn = { overview, products, orders, customers, loyalty, profile, discounts, settings, upgrade }[section];
+  const fn = { overview, products, orders, customers, loyalty, profile, discounts, promos: shopPromos, staff: staffManager, settings, upgrade }[section];
   if (!fn) return body.replaceChildren(empty("Unknown section."));
   try { body.replaceChildren(await fn(shop, meta, base)); } catch (e) { body.replaceChildren(errorPanel(e, () => state.render())); }
 }
@@ -44,10 +45,12 @@ async function products(shop) {
     products.length ? products.map(p => h("div", { class: "item" }, h("div", { class: "row between" }, h("b", {}, p.name), p.moderated ? h("span", { class: "badge bad" }, "Hidden by moderation") : p.active ? h("span", { class: "badge ok" }, "Visible") : h("span", { class: "badge" }, "Hidden")), h("div", { class: "muted small" }, `${money(p.price_minor)} · ${p.stock === null ? "Unlimited stock" : p.stock + " in stock"}`), edit(p))) : empty("No products yet."));
 }
 
-async function orders(shop) {
+/** Also used by the Staff workspace: `perms` (a Set) limits which action buttons show. The Worker enforces the same rules. Owners pass nothing. */
+export async function orders(shop, _meta, _base, perms) {
   const { orders } = await api(`/api/shops/${shop.id}/orders`);
+  const may = s => !perms || (shop.status === "active" && (s === "refunded" ? perms.has("orders_refund") : perms.has("orders_update")));
   const set = (id, status, ask) => h("button", { class: "button sm" + (["cancelled", "rejected", "refunded"].includes(status) ? " danger" : ""), onclick: act(async () => { if (ask && !confirm(ask)) throw new Error("Cancelled."); await api(`/api/orders/${id}/status`, { method: "POST", body: { status } }); }, "Order updated.") }, label(status === "processing" ? "Confirm payment" : status));
-  const buttons = o => ({ awaiting_payment: ["processing", "rejected", "cancelled"], pending: ["processing", "rejected", "cancelled"], payment_review: ["processing", "rejected", "cancelled"], processing: ["completed", "cancelled"], completed: ["refunded"] }[o.status] || []).map(s => set(o.id, s, ["cancelled", "rejected", "refunded"].includes(s) ? `Mark this order as ${s}?` : null));
+  const buttons = o => ({ awaiting_payment: ["processing", "rejected", "cancelled"], pending: ["processing", "rejected", "cancelled"], payment_review: ["processing", "rejected", "cancelled"], processing: ["completed", "cancelled"], completed: ["refunded"] }[o.status] || []).filter(may).map(s => set(o.id, s, ["cancelled", "rejected", "refunded"].includes(s) ? `Mark this order as ${s}?` : null));
   const item = o => { const det = h("div", { class: "stack" }); return h("article", { class: "item" }, h("div", { class: "row between" }, h("b", {}, o.reference), statusBadge(o.status)), h("div", { class: "muted small" }, `${o.customer_username} · ${date(o.created_at)}`), h("div", { class: "row between" }, h("span", {}, "Total"), h("b", {}, money(o.total_minor))),
     h("details", { ontoggle: async e => { if (!e.target.open || det.children.length) return; try { const r = await api(`/api/orders/${o.id}/items`); det.replaceChildren(...r.items.map(x => h("div", { class: "row between small" }, h("span", {}, `${x.quantity} × ${x.name}`), h("span", {}, money(x.line_total_minor))))); } catch (err) { det.replaceChildren(errorPanel(err)); } } }, h("summary", {}, "Items"), det), o.status === "payment_review" && proofBox(o), h("div", { class: "row" }, buttons(o))); };
   return h("div", { class: "stack" }, orders.length ? orders.map(item) : empty("No orders yet."));
@@ -58,9 +61,9 @@ function proofBox(o) {
   return box;
 }
 
-async function customers(shop) {
+export async function customers(shop, _meta, _base, perms) {
   const r = await api(`/api/shops/${shop.id}/customers`);
-  return h("div", { class: "stack" }, !r.loyaltyEnabled && h("div", { class: "notice small" }, "Loyalty progression is off, so tiers are not shown. You can enable it under Loyalty Tiers."),
+  return h("div", { class: "stack" }, !r.loyaltyEnabled && !perms && h("div", { class: "notice small" }, "Loyalty progression is off, so tiers are not shown. You can enable it under Loyalty Tiers."),
     r.customers.length ? r.customers.map(c => h("div", { class: "item" }, h("div", { class: "row between" }, h("b", {}, c.username), c.tier && h("span", { class: "badge" }, (ICON[c.tier.icon] || "⭐") + " " + c.tier.name)), h("div", { class: "muted small" }, `${c.completed} completed of ${c.ordersTotal} orders · ${money(c.spendMinor)} spent · last order ${date(c.lastOrder)}`))) : empty("Customers appear here after they place an order."));
 }
 
@@ -132,7 +135,7 @@ async function upgrade(shop) {
 }
 
 /* ===================== Platform Owner panel ===================== */
-const OWNER_TABS = [["overview", "Overview"], ["applications", "Shop Applications"], ["shops", "Registered Shops"], ["customers", "Customers"], ["owners", "Shop Owners"], ["orders", "Orders"], ["entitlements", "Premium Management"], ["premium", "Purchase Requests"], ["reports", "Reports & Moderation"], ["support", "Support Requests"], ["settings", "Platform Settings"], ["audit", "Audit Logs"]];
+const OWNER_TABS = [["overview", "Overview"], ["applications", "Shop Applications"], ["shops", "Registered Shops"], ["customers", "Customers"], ["owners", "Shop Owners"], ["orders", "Orders"], ["promos", "Platform Promo Codes"], ["entitlements", "Premium Management"], ["premium", "Purchase Requests"], ["announcement", "Announcement Banner"], ["reports", "Reports & Moderation"], ["support", "Support Requests"], ["settings", "Platform Settings"], ["audit", "Audit Logs"]];
 /* ---- Owner sidebar (visual navigation only; every destination below already exists) ---- */
 const SVG_NS = "http://www.w3.org/2000/svg";
 const PATHS = {
@@ -161,9 +164,9 @@ const store = { get(k, d) { try { const v = localStorage.getItem(k); return v ==
 const TAB_LABEL = Object.fromEntries(OWNER_TABS);
 /* [section key, icon, optional href, optional label]. Same destinations as the old tab bar, plus the existing Notifications page from the main nav. */
 const SIDE_GROUPS = [
-  ["General", [["overview", "home"], ["applications", "applications"], ["shops", "shops"], ["customers", "customers"], ["owners", "owners"], ["orders", "orders"]]],
+  ["General", [["overview", "home"], ["applications", "applications"], ["shops", "shops"], ["customers", "customers"], ["owners", "owners"], ["orders", "orders"], ["promos", "receipt"]]],
   ["Premium", [["entitlements", "premium"], ["premium", "receipt"]]],
-  ["Communications", [["notifications", "bell", "/notifications", "Notifications"], ["support", "support"]]],
+  ["Communications", [["notifications", "bell", "/notifications", "Notifications"], ["announcement", "bell"], ["support", "support"]]],
   ["System", [["reports", "flag"], ["settings", "settings"], ["audit", "audit"]]]
 ];
 function ownerShell(section, body) {
@@ -206,7 +209,7 @@ export async function ownerPage(show, section = "overview") {
   if (state.me?.role !== "platform_owner") return show(h("div", { class: "section stack narrow" }, h("h1", {}, "Not available"), h("p", { class: "muted" }, "This area is only for the Platform Owner."), h("a", { class: "button", href: "/" }, "Back to marketplace")));
   const body = h("div", { class: "stack" }, loading());
   show(ownerShell(section, body));
-  const fn = { overview: oOverview, applications: oApplications, shops: oShops, customers: () => oUsers("customer"), owners: () => oUsers("shop_owner"), orders: oOrders, entitlements: oEntitlements, premium: oPremium, reports: oReports, support: oSupport, settings: oSettings, audit: oAudit }[section];
+  const fn = { overview: oOverview, applications: oApplications, shops: oShops, customers: () => oUsers("customer"), owners: () => oUsers("shop_owner"), orders: oOrders, promos: oPromos, announcement: oAnnouncement, entitlements: oEntitlements, premium: oPremium, reports: oReports, support: oSupport, settings: oSettings, audit: oAudit }[section];
   if (!fn) return body.replaceChildren(empty("Unknown section."));
   try { body.replaceChildren(await fn()); } catch (e) { body.replaceChildren(errorPanel(e, () => state.render())); }
 }
@@ -252,14 +255,15 @@ async function oPremium() {
 async function oKeys(keyBox) {
   const { keys } = await api("/api/admin/premium-keys");
   const gen = form([
-    { name: "duration", label: "Plan", type: "select", options: [["1_month", "1 month"], ["12_months", "12 months"], ["lifetime", "Lifetime"]] },
+    { name: "plan", label: "Plan type", type: "select", options: [["months", "Timed: a number of months"], ["lifetime", "Lifetime"]] },
+    { name: "months", label: "Number of months (whole number, 1 or more)", type: "number", value: "1", hint: "Any whole number: 2, 3, 6, 9, 12, 18, 24 … The time starts when the customer activates the key. Ignored for Lifetime.", attrs: { min: "1", step: "1", inputmode: "numeric" } },
     { name: "count", label: "How many keys (1–50)", type: "number", value: "1", attrs: { min: "1", max: "50", inputmode: "numeric" } },
     { name: "label", label: "Internal label (optional)", hint: "For your records only, e.g. “December giveaway”.", attrs: { maxlength: "120" } },
     { name: "recipientUsername", label: "Bind to a username (optional)", hint: "Leave empty for keys anyone can redeem.", attrs: { maxlength: "24", autocomplete: "off" } },
     { name: "transferable", label: "Transferable: anyone holding the key may redeem it", type: "checkbox" },
     { name: "validityHours", label: "Valid for (hours, default 48)", type: "number", attrs: { min: "1", max: "720", placeholder: "48", inputmode: "numeric" } }
   ], "Generate keys", async d => {
-    const res = await api("/api/admin/premium-keys", { method: "POST", body: { duration: d.duration, count: d.count, label: d.label, recipientUsername: d.recipientUsername, transferable: d.transferable, validityHours: d.validityHours } });
+    const res = await api("/api/admin/premium-keys", { method: "POST", body: { ...(d.plan === "lifetime" ? { duration: "lifetime" } : { durationMonths: (() => { const m = Number(d.months); if (!Number.isInteger(m) || m < 1) throw new Error("Enter a whole number of months, 1 or more."); return m; })() }), count: d.count, label: d.label, recipientUsername: d.recipientUsername, transferable: d.transferable, validityHours: d.validityHours } });
     const text = res.keys.join("\n");
     keyBox.replaceChildren(h("div", { class: "panel stack" }, h("h2", {}, `${res.keys.length} key${res.keys.length === 1 ? "" : "s"} generated`), h("div", { class: "keylist" }, res.keys.map(k => h("code", {}, k))), h("p", { class: "muted" }, res.message, res.expiresAt ? ` Valid until ${res.expiresAt.slice(0, 16)} UTC.` : ""), h("div", { class: "row" }, h("button", { class: "button", type: "button", onclick: () => copyText(text) }, res.keys.length === 1 ? "Copy key" : "Copy all"), h("button", { class: "button ghost", type: "button", onclick: () => state.render() }, "I copied them: refresh history"))));
     keyBox.scrollIntoView();
@@ -284,6 +288,65 @@ async function oSettings() {
       async d => { for (const k of ["r2_enabled", "premium_available_1_month", "premium_available_12_months", "premium_available_lifetime", "premium_sales_enabled", "shop_premium_enabled", "custom_logo_uploads_enabled", "custom_banner_uploads_enabled"]) await save(k, String(d[k]));
         for (const k of ["premium_price_1_month", "premium_price_12_months", "premium_price_lifetime"]) if (d[k] !== "") await save(k, String(pesosToMinor(d[k])));
         await save("premium_payment_instructions", d.premium_payment_instructions); toast("Settings saved."); }));
+}
+/** Platform Owner: platform-wide promo codes (separate from every shop's own codes). */
+async function oPromos() {
+  const [{ codes }, { shops }] = await Promise.all([api("/api/admin/promo-codes"), api("/api/admin/shops")]);
+  const eligible = shops.filter(s => s.status === "active");
+  const picker = (selected = []) => h("details", {}, h("summary", {}, "Choose the eligible shops"), h("div", { class: "perm-grid shop-list" }, eligible.map(s => h("label", { class: "check" }, h("input", { type: "checkbox", "data-shop": s.id, checked: selected.includes(s.id) }), s.name))));
+  const chosen = f => [...f.querySelectorAll("input[data-shop]:checked")].map(i => i.dataset.shop);
+  const fields = (c = {}) => [
+    ...(c.id ? [] : [{ name: "code", label: "Code customers type", required: true, hint: "3–24 letters, numbers, hyphens or underscores. Not case sensitive.", attrs: { maxlength: "24", autocomplete: "off", autocapitalize: "characters" } }]),
+    { name: "label", label: "Label (optional)", value: c.label, attrs: { maxlength: "40" } },
+    { name: "kind", label: "Type", type: "select", value: c.kind, options: [["percent", "Percent off"], ["fixed", "Fixed amount off (₱)"]] },
+    { name: "amount", label: "Amount (% or ₱)", type: "number", required: true, value: c.id ? (c.kind === "percent" ? c.amount : (c.amount / 100).toFixed(2)) : "", attrs: { min: "0.01", step: "0.01", inputmode: "decimal" } },
+    { name: "minPurchase", label: "Minimum purchase (₱, optional)", type: "number", value: c.minPurchaseMinor ? (c.minPurchaseMinor / 100).toFixed(2) : "", attrs: { min: "0", step: "0.01", inputmode: "decimal" } },
+    { name: "startsAt", label: "Starts (UTC time; empty = now)", type: "datetime-local", value: c.id ? dtLocal(c.startsAt) : "" },
+    { name: "expiresAt", label: "Ends (UTC time)", type: "datetime-local", required: true, value: c.id ? dtLocal(c.expiresAt) : "" },
+    { name: "maxRedemptions", label: "Total uses allowed across all shops (optional)", type: "number", value: c.maxRedemptions ?? "", attrs: { min: "1", step: "1", inputmode: "numeric" } },
+    { name: "perCustomerLimit", label: "Uses per customer", type: "number", value: c.perCustomerLimit ?? 1, attrs: { min: "1", step: "1", inputmode: "numeric" } },
+    { name: "allShops", label: "Available in every shop", type: "checkbox", value: c.id ? c.allShops : true }
+  ];
+  const body = (d, f) => ({ ...(d.code ? { code: d.code } : {}), label: d.label, kind: d.kind, amount: d.kind === "percent" ? Math.round(Number(d.amount)) : pesosToMinor(d.amount), minPurchaseMinor: d.minPurchase ? pesosToMinor(d.minPurchase) : 0,
+    ...(d.startsAt ? { startsAt: d.startsAt } : {}), expiresAt: d.expiresAt, maxRedemptions: d.maxRedemptions === "" ? null : Number(d.maxRedemptions), perCustomerLimit: Number(d.perCustomerLimit) || 1, allShops: !!d.allShops, ...(d.allShops ? {} : { shopIds: chosen(f) }) });
+  const withPicker = (c, submit, text) => { const f = form(fields(c), text, async (d, m, fm) => submit(body(d, fm))); f.insertBefore(picker(c?.shopIds || []), f.querySelector(".hp")); return f; };
+  const TONE = { live: ["ok", "Live"], scheduled: ["warn", "Starts later"], exhausted: ["warn", "Fully redeemed"], expired: ["bad", "Expired"], disabled: ["", "Deactivated"] };
+  const row = c => { const [tone, text] = TONE[c.state] || ["", label(c.state)]; return h("article", { class: "item" },
+    h("div", { class: "row between" }, h("b", { class: "promo-code" }, c.code), h("span", { class: "badge " + tone }, text)),
+    h("div", { class: "muted small" }, [c.kind === "percent" ? c.amount + "% off" : money(c.amount) + " off", c.minPurchaseMinor && "min " + money(c.minPurchaseMinor), c.label, `${c.startsAt.slice(0, 16)} to ${c.expiresAt.slice(0, 16)} UTC`, c.allShops ? "every shop" : `${c.shopIds.length} shop${c.shopIds.length === 1 ? "" : "s"}`, `${c.redeemed}${c.maxRedemptions ? " of " + c.maxRedemptions : ""} used`, c.discountedMinor && money(c.discountedMinor) + " discounted"].filter(Boolean).join(" · ")),
+    h("div", { class: "row tools" }, h("button", { class: "button sm ghost", onclick: act(() => api(`/api/admin/promo-codes/${c.id}`, { method: "PATCH", body: { active: !c.active } }), c.active ? "Code deactivated." : "Code activated.") }, c.active ? "Deactivate" : "Activate")),
+    h("details", {}, h("summary", {}, "Edit"), withPicker(c, async b => { await api(`/api/admin/promo-codes/${c.id}`, { method: "PATCH", body: (({ code, ...r }) => r)(b) }); toast("Code updated."); state.render(); }, "Save changes"))); };
+  return h("div", { class: "stack tools" }, h("div", { class: "notice small" }, "Platform codes are yours alone: shop owners and staff cannot create or change them. A code works only in the shops you choose, only inside its dates and limits, and comes off after the shop’s own discount and any loyalty benefit. Shop promo codes are managed by each shop and are separate."),
+    h("details", { open: !codes.length }, h("summary", {}, "＋ Create a platform promo code"), withPicker(null, async b => { await api("/api/admin/promo-codes", { method: "POST", body: b }); toast("Promo code created."); state.render(); }, "Create promo code")),
+    codes.length ? codes.map(row) : empty("No platform promo codes yet."));
+}
+/** Platform Owner: the global announcement banner shown across the public pages. */
+async function oAnnouncement() {
+  const { announcement: a, limits } = await api("/api/admin/announcement");
+  const UNITS = [["seconds", "Seconds", 1], ["minutes", "Minutes", 60], ["hours", "Hours", 3600], ["days", "Days", 86400]];
+  const nice = s => { for (const [, name, m] of [...UNITS].reverse()) if (s % m === 0 && s >= m) return `${s / m} ${name.toLowerCase().replace(/s$/, s / m === 1 ? "" : "s")}`; return `${s} seconds`; };
+  const utc = ms => new Date(ms).toISOString().slice(0, 19).replace("T", " ") + " UTC";
+  const TONE = { active: "ok", inactive: "", expired: "bad" };
+  const f = form([
+    { name: "text", label: "Announcement text (plain text)", type: "textarea", required: true, value: a?.text || "", attrs: { maxlength: String(limits.maxText), rows: "3" } },
+    { name: "amount", label: "Show it for", type: "number", required: true, value: a ? (a.durationSeconds % 86400 === 0 ? a.durationSeconds / 86400 : a.durationSeconds % 3600 === 0 ? a.durationSeconds / 3600 : a.durationSeconds % 60 === 0 ? a.durationSeconds / 60 : a.durationSeconds) : 30, attrs: { min: "1", step: "1", inputmode: "numeric" } },
+    { name: "unit", label: "Unit", type: "select", value: a ? (a.durationSeconds % 86400 === 0 ? "days" : a.durationSeconds % 3600 === 0 ? "hours" : a.durationSeconds % 60 === 0 ? "minutes" : "seconds") : "seconds", options: UNITS.map(([v, l]) => [v, l]) }
+  ], a ? "Publish replacement" : "Publish announcement", async d => {
+    const secs = Number(d.amount) * UNITS.find(u => u[0] === d.unit)[2];
+    if (!Number.isInteger(secs) || secs < limits.minSeconds || secs > limits.maxSeconds) throw new Error("Choose a duration from 5 seconds up to 30 days.");
+    if (!confirm("Publish this announcement on every public page?")) throw new Error("Cancelled.");
+    await api("/api/admin/announcement", { method: "POST", body: { text: d.text, durationSeconds: secs } }); toast("Published. Visitors see it within about 5 seconds."); state.render();
+  });
+  return h("div", { class: "stack tools" },
+    h("div", { class: "notice small" }, "The banner appears at the top of every public StoreFront page. It is plain text, lasts 30 seconds unless you choose longer (up to 30 days) and disappears by itself. Publishing, replacing or clearing takes about 5 seconds to reach visitors who already have a page open."),
+    h("section", { class: "panel" }, h("h2", {}, "Current announcement"),
+      a ? [h("div", { class: "row" }, h("span", { class: "badge " + (TONE[a.status] || "") }, label(a.status))),
+        h("p", { class: "announce-preview" }, a.text),
+        h("div", { class: "muted small" }, `Duration: ${nice(a.durationSeconds)} · Published ${utc(a.publishedAt)} · ${a.status === "expired" ? "Expired" : a.status === "inactive" ? "Was due to end" : "Ends"} ${utc(a.expiresAt)}`),
+        h("div", { class: "row" }, a.status === "active" && h("button", { class: "button ghost", onclick: act(async () => { if (!confirm("Stop showing this announcement now?")) throw new Error("Cancelled."); await api("/api/admin/announcement/deactivate", { method: "POST", body: {} }); }, "Announcement deactivated.") }, "Deactivate now"),
+          h("button", { class: "button danger", onclick: act(async () => { if (!confirm("Clear this announcement completely?")) throw new Error("Cancelled."); await api("/api/admin/announcement", { method: "DELETE" }); }, "Announcement cleared.") }, "Clear"))]
+        : h("p", { class: "muted" }, "No announcement is set.")),
+    h("h2", {}, a ? "Update or replace" : "Publish a new announcement"), f);
 }
 async function oAudit() {
   const { logs } = await api("/api/admin/audit");

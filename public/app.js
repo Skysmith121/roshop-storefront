@@ -1,5 +1,7 @@
 import { state, api, h, money, date, label, ICON, nodesOnly, offeringBadge, toast, loading, empty, errorPanel, go, USERNAME_PATTERN, USERNAME_HINT, checkUsername, verifiedBadge, premiumBadge, officialBadge, statusBadge, logoEl, bannerEl, shopBadges, shopCard, form, say, secretPanel } from "./core.js";
 import { dashboardPage, ownerPage } from "./dashboard.js";
+import { staffPage } from "./staff.js";
+import { startAnnouncements } from "./announcement.js";
 import { notificationsPage } from "./notifications.js";
 import { cart, mountCheckout, buildGroup, cartPage } from "./checkout.js";
 import { mountWidget, helpPage } from "./assistant/core/index.js";
@@ -20,6 +22,7 @@ function renderNav() {
   nav.replaceChildren(...nodesOnly([link("/", "Marketplace"),
     me && me.role !== "platform_owner" && link("/dashboard", me.role === "shop_owner" ? "My shops" : "Sell on StoreFront"),
     !me && link("/apply", "Sell on StoreFront"),
+    me && (state.staff?.active || state.staff?.invited) && link("/staff", state.staff.invited ? `Staff (${state.staff.invited} new)` : "Staff"),
     me && link("/orders", "My orders"),
     me && link("/notifications", state.unread ? `Notifications (${state.unread})` : "Notifications"),
     link("/cart", cart.count() ? `Cart (${cart.count()})` : "Cart"),
@@ -47,14 +50,15 @@ async function refreshUnread() {
 }
 state.refreshUnread = refreshUnread;
 
-async function loadMe() { try { state.me = (await api("/api/auth/me")).user; } catch { state.me = null; } }
+async function loadMe() { try { const r = await api("/api/auth/me"); state.me = r.user; state.staff = r.staff || null; } catch { state.me = null; state.staff = null; } }
+state.refreshMe = async () => { await loadMe(); renderNav(); };
 
 /* ---------- router ---------- */
 const routes = [
   [/^\/$/, home], [/^\/shop\/(RS[A-Z0-9]{10})$/, shopPage], [/^\/profile\/(.+)$/, profilePage],
   [/^\/login$/, loginPage], [/^\/register$/, registerPage], [/^\/recover$/, recoverPage], [/^\/account$/, accountPage],
   [/^\/apply(?:\/(APP-[A-Z0-9]+))?$/, applyPage], [/^\/orders$/, ordersPage], [/^\/notifications$/, () => state.me ? notificationsPage(show) : needLogin()], [/^\/cart$/, () => cartPage(show)], [/^\/help$/, () => helpPage(show)], [/^\/setup$/, setupPage],
-  [/^\/dashboard(?:\/([^/]+))?(?:\/([a-z]+))?$/, (a, b) => dashboardPage(show, a, b)], [/^\/owner(?:\/([a-z]+))?$/, a => ownerPage(show, a)]
+  [/^\/dashboard(?:\/([^/]+))?(?:\/([a-z]+))?$/, (a, b) => dashboardPage(show, a, b)], [/^\/owner(?:\/([a-z]+))?$/, a => ownerPage(show, a)], [/^\/staff(?:\/([^/]+))?(?:\/([a-z]+))?$/, (a, b) => staffPage(show, a, b)]
 ];
 state.render = async () => {
   renderNav(); refreshUnread(); show(loading()); window.scrollTo(0, 0);
@@ -213,7 +217,7 @@ async function accountPage() {
     h("div", { class: "panel" }, h("div", { class: "row between" }, h("b", {}, state.me.username), h("span", { class: "badge" }, label(state.me.role))), h("div", { class: "muted small" }, "Public profile ID: ", h("a", { href: "/profile/" + state.me.uid }, state.me.uid))),
     shops.shops.length ? h("section", { class: "stack" }, h("h2", {}, "Your shops"), shops.shops.map(s => h("div", { class: "item row between" }, h("span", {}, s.name, " ", statusBadge(s.status)), h("a", { class: "button sm", href: `/dashboard/${s.id}` }, "Open dashboard")))) : null,
     h("section", { class: "stack" }, h("h2", {}, "Shop applications"), apps.applications.length ? apps.applications.map(appItem) : empty("You have not applied for a shop yet."), h("a", { class: "button ghost", href: "/apply" }, "Start a new application")),
-    h("button", { class: "button ghost", onclick: async () => { await api("/api/auth/logout", { method: "POST", body: {} }); state.me = null; go("/"); } }, "Log out")));
+    h("button", { class: "button ghost", onclick: async () => { await api("/api/auth/logout", { method: "POST", body: {} }); state.me = null; state.staff = null; go("/"); } }, "Log out")));
 }
 
 /* ---------- built-in rule-based application assistant (no external AI) ---------- */
@@ -306,5 +310,6 @@ function mountA11y() {
 /* ---------- boot ---------- */
 mountA11y();
 await loadMe();
+startAnnouncements();
 mountWidget();
 state.render();

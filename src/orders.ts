@@ -2,6 +2,17 @@ import type { Env, AuthUser } from "./types";
 import { json, error, id, makeRef, audit, readJson, rateLimit, activeBucket } from "./security";
 import { proofType } from "./images";
 import { computeQuote, recomputeLoyalty } from "./loyalty";
+import { shopAccess, hasPermission, isStaffOf } from "./staff";
+import * as Promos from "./promos";
+
+/** Applies an optional promo code AFTER the existing shop discount and loyalty benefit (neither is recalculated). Returns the adjusted quote plus the promo outcome. */
+async function withPromo<Q extends { subtotal: number; discount: number; total: number; breakdown: { type: string; label: string; amountMinor: number }[] }>(env: Env, shopId: string, customerId: string, q: Q, rawCode: unknown): Promise<{ q: Q; promo: Promos.PromoResult | null }> {
+  if (typeof rawCode !== "string" || !rawCode.trim()) return { q, promo: null };
+  const r = await Promos.evaluate(env, { shopId, customerId, rawCode, subtotal: q.subtotal, remaining: q.total });
+  if (!r.ok) return { q, promo: r };
+  const adjusted = { ...q, discount: q.discount + r.saving, total: q.total - r.saving, breakdown: [...q.breakdown, { type: "promo", label: `Code ${r.code}`, amountMinor: r.saving }] };
+  return { q: adjusted as Q, promo: r };
+}
 
 /** Allowed order status transitions. Completed orders can only be refunded; closed orders never reopen. */
 const NEXT: Record<string, string[]> = {
@@ -24,9 +35,11 @@ export async function previewOrder(request: Request, env: Env, user: AuthUser) {
   const b = await readJson(request);
   const shop = await loadShopForOrder(env, b?.shopId);
   if (!shop) return error("Shop unavailable.", 404);
-  const q = await computeQuote(env, shop.id, user.id, b.items);
-  if ("error" in q) return error(q.error as string, 409);
-  return json({ subtotalMinor: q.subtotal, discountMinor: q.discount, totalMinor: q.total, breakdown: q.breakdown, currency: "PHP", acceptingOrders: !!shop.accepting_orders });
+  const base = await computeQuote(env, shop.id, user.id, b.items);
+  if ("error" in base) return error(base.error as string, 409);
+  const { q, promo } = await withPromo(env, shop.id, user.id, base, b.promoCode);
+  return json({ subtotalMinor: q.subtotal, discountMinor: q.discount, totalMinor: q.total, breakdown: q.breakdown, currency: "PHP", acceptingOrders: !!shop.accepting_orders,
+    ...(promo ? { promo: promo.ok ? { valid: true, code: promo.code } : { valid: false, message: promo.message } } : {}) });
 }
 
 const KEY = /^[A-Za-z0-9_-]{8,80}$/;
@@ -50,9 +63,12 @@ export async function createOrder(request: Request, env: Env, user: AuthUser) {
   if (prior) return prior.shop_id === shop.id ? json(orderOut(prior, shop.payment_instructions, true)) : error("This checkout key was already used.", 409);
   if (!shop.accepting_orders) return error("This shop is not accepting orders right now.", 409);
   if (shop.owner_account_id === user.id) return error("You cannot place orders in your own shop.", 403);
+  if (await isStaffOf(env, user.id, shop.id)) return error("You cannot place orders in a shop you work for.", 403);
   if (!await rateLimit(env, "order:" + user.id, 30, 3600)) return error("Too many orders. Try again later.", 429);
-  const q = await computeQuote(env, shop.id, user.id, b.items);
-  if ("error" in q) return error(q.error as string, 409);
+  const base = await computeQuote(env, shop.id, user.id, b.items);
+  if ("error" in base) return error(base.error as string, 409);
+  const { q, promo } = await withPromo(env, shop.id, user.id, base, b.promoCode);
+  if (promo && !promo.ok) return json({ error: promo.message, code: "PROMO_INVALID" }, 409);
   if (Number.isSafeInteger(b.expectedTotalMinor) && b.expectedTotalMinor !== q.total)
     return json({ error: "The price changed. Please review the updated total and confirm again.", code: "TOTAL_CHANGED", quote: { subtotalMinor: q.subtotal, discountMinor: q.discount, totalMinor: q.total, breakdown: q.breakdown } }, 409);
   const lines = q.lines!;
@@ -67,6 +83,20 @@ export async function createOrder(request: Request, env: Env, user: AuthUser) {
     reserved.push({ productId: l.productId, qty: l.quantity });
   }
   const orderId = id("ord_"), ref = makeRef("SF-");
+  // The code's limits are re-checked atomically here; if another buyer just used the last redemption, nothing is created and stock is returned.
+  if (promo?.ok) {
+    let promoReserved: boolean;
+    try {
+      promoReserved = await Promos.reserveRedemption(env, { promoId: promo.promoId, orderId, customerId: user.id, shopId: shop.id, saving: promo.saving });
+    } catch (e) {
+      if (reserved.length) await release();
+      throw e;
+    }
+    if (!promoReserved) {
+      if (reserved.length) await release();
+      return json({ error: "That promo code is no longer available.", code: "PROMO_INVALID" }, 409);
+    }
+  }
   try {
     await env.DB.batch([
       env.DB.prepare("INSERT INTO orders(id,reference,shop_id,customer_account_id,status,subtotal_minor,discount_minor,total_minor,discount_breakdown,idempotency_key,checkout_group,loyalty_tier_snapshot) VALUES(?,?,?,?,'awaiting_payment',?,?,?,?,?,?,?)")
@@ -75,6 +105,7 @@ export async function createOrder(request: Request, env: Env, user: AuthUser) {
     ]);
   } catch {
     if (reserved.length) await release();
+    if (promo?.ok) await Promos.releaseRedemption(env, orderId);
     const raced = await env.DB.prepare("SELECT * FROM orders WHERE customer_account_id=? AND idempotency_key=?").bind(user.id, key).first<any>();
     if (raced) return json(orderOut(raced, shop.payment_instructions, true));
     return error("Could not place the order. Please try again.", 500);
@@ -90,14 +121,13 @@ export async function myOrders(env: Env, user: AuthUser) {
   return json({ orders: rows.results, proofsEnabled: !!await activeBucket(env, "proofs") });
 }
 export async function shopOrders(env: Env, user: AuthUser, shopId: string) {
-  const shop = await env.DB.prepare("SELECT id FROM shops WHERE id=? AND owner_account_id=?").bind(shopId, user.id).first();
-  if (!shop) return error("Shop not found.", 404);
+  if (!await shopAccess(env, user, shopId, "orders_view")) return error("Shop not found.", 404);
   const rows = await env.DB.prepare(`SELECT ${ORDER_COLS},a.username AS customer_username FROM orders o JOIN accounts a ON a.id=o.customer_account_id WHERE o.shop_id=? ORDER BY o.created_at DESC LIMIT 200`).bind(shopId).all();
   return json({ orders: rows.results });
 }
 export async function orderItems(env: Env, user: AuthUser, orderId: string) {
-  const o = await env.DB.prepare("SELECT o.customer_account_id,s.owner_account_id FROM orders o JOIN shops s ON s.id=o.shop_id WHERE o.id=?").bind(orderId).first<any>();
-  if (!o || (o.customer_account_id !== user.id && o.owner_account_id !== user.id)) return error("Order not found.", 404);
+  const o = await env.DB.prepare("SELECT o.customer_account_id,o.shop_id,s.owner_account_id FROM orders o JOIN shops s ON s.id=o.shop_id WHERE o.id=?").bind(orderId).first<any>();
+  if (!o || (o.customer_account_id !== user.id && o.owner_account_id !== user.id && !await hasPermission(env, user.id, o.shop_id, "orders_view"))) return error("Order not found.", 404);
   const rows = await env.DB.prepare("SELECT product_name_snapshot AS name,unit_price_minor,quantity,line_total_minor FROM order_items WHERE order_id=?").bind(orderId).all();
   return json({ items: rows.results });
 }
@@ -105,8 +135,11 @@ export async function orderItems(env: Env, user: AuthUser, orderId: string) {
 export async function updateOrderStatus(request: Request, env: Env, user: AuthUser, orderId: string) {
   const b = await readJson(request);
   if (!b || typeof b.status !== "string") return error("Invalid order status.");
-  const order = await env.DB.prepare("SELECT o.*,s.owner_account_id,s.proof_required FROM orders o JOIN shops s ON s.id=o.shop_id WHERE o.id=?").bind(orderId).first<any>();
-  const isShop = order && order.owner_account_id === user.id, isBuyer = order && order.customer_account_id === user.id;
+  const order = await env.DB.prepare("SELECT o.*,s.owner_account_id,s.proof_required,s.status AS shop_status FROM orders o JOIN shops s ON s.id=o.shop_id WHERE o.id=?").bind(orderId).first<any>();
+  const isOwnerOfShop = !!order && order.owner_account_id === user.id, isBuyer = !!order && order.customer_account_id === user.id;
+  // Staff act for the shop only with the matching permission, never on their own purchases, and refunds need their own permission.
+  const staffOk = !!order && !isOwnerOfShop && !isBuyer && order.shop_status === "active" && await hasPermission(env, user.id, order.shop_id, b.status === "refunded" ? "orders_refund" : "orders_update");
+  const isShop = isOwnerOfShop || staffOk;
   if (!order || (!isShop && !isBuyer)) return error("Order not found.", 404);
   if (!(NEXT[order.status] ?? []).includes(b.status)) return error(`An order that is ${order.status.replace("_", " ")} cannot be changed to ${b.status}.`, 409);
   if (!isShop && !(b.status === "cancelled" && CUSTOMER_CANCELLABLE.includes(order.status))) return error("You can only cancel an order that has not been paid.", 403);
@@ -128,7 +161,8 @@ export async function updateOrderStatus(request: Request, env: Env, user: AuthUs
   if (b.status === "completed" || b.status === "refunded") await recomputeLoyalty(env, order.shop_id, order.customer_account_id);
   await queueProofDeletion(env, orderId, b.status);
   if (b.status === "completed") await deleteProofsNow(env, orderId);
-  await audit(env, user.id, "order.status_update", "order", orderId, "success", { from: order.status, to: b.status });
+  if (["cancelled", "rejected"].includes(b.status)) await Promos.releaseRedemption(env, orderId);   // a promo code use is given back with the stock
+  await audit(env, user.id, "order.status_update", "order", orderId, "success", staffOk ? { from: order.status, to: b.status, shopId: order.shop_id, staff: 1 } : { from: order.status, to: b.status });
   return json({ ok: true, status: b.status });
 }
 
@@ -193,15 +227,15 @@ export async function uploadPaymentProof(request: Request, env: Env, user: AuthU
   return json({ ok: true, proofId }, 201);
 }
 export async function listProofs(env: Env, user: AuthUser, orderId: string) {
-  const o = await env.DB.prepare("SELECT o.customer_account_id,s.owner_account_id FROM orders o JOIN shops s ON s.id=o.shop_id WHERE o.id=?").bind(orderId).first<any>();
-  if (!o || (o.customer_account_id !== user.id && o.owner_account_id !== user.id)) return error("Order not found.", 404);
+  const o = await env.DB.prepare("SELECT o.customer_account_id,o.shop_id,s.owner_account_id FROM orders o JOIN shops s ON s.id=o.shop_id WHERE o.id=?").bind(orderId).first<any>();
+  if (!o || (o.customer_account_id !== user.id && o.owner_account_id !== user.id && !await hasPermission(env, user.id, o.shop_id, "orders_view"))) return error("Order not found.", 404);
   const rows = await env.DB.prepare("SELECT id,mime_type,size_bytes,created_at FROM payment_proofs WHERE order_id=? AND deletion_status='active' ORDER BY created_at").bind(orderId).all();
   return json({ proofs: rows.results });
 }
 export async function viewPaymentProof(env: Env, user: AuthUser, proofId: string) {
   if (!env.PAYMENT_PROOFS) return error("Proof storage unavailable.", 503);
-  const proof = await env.DB.prepare(`SELECT p.*,o.customer_account_id,s.owner_account_id FROM payment_proofs p JOIN orders o ON o.id=p.order_id JOIN shops s ON s.id=o.shop_id WHERE p.id=?`).bind(proofId).first<any>();
-  if (!proof || (proof.customer_account_id !== user.id && proof.owner_account_id !== user.id) || proof.deletion_status !== "active") return error("Proof not found.", 404);
+  const proof = await env.DB.prepare(`SELECT p.*,o.customer_account_id,o.shop_id,s.owner_account_id FROM payment_proofs p JOIN orders o ON o.id=p.order_id JOIN shops s ON s.id=o.shop_id WHERE p.id=?`).bind(proofId).first<any>();
+  if (!proof || (proof.customer_account_id !== user.id && proof.owner_account_id !== user.id && !await hasPermission(env, user.id, proof.shop_id, "orders_view")) || proof.deletion_status !== "active") return error("Proof not found.", 404);
   const obj = await env.PAYMENT_PROOFS.get(proof.object_key);
   if (!obj) return error("Proof not found.", 404);
   return new Response(obj.body, { headers: { "content-type": proof.mime_type, "cache-control": "private, no-store", "x-content-type-options": "nosniff", "content-disposition": "inline", "content-security-policy": "default-src 'none'; sandbox" } });

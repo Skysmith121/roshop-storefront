@@ -76,7 +76,7 @@ export function buildGroup(detail, items) {
 /* ---------- the checkout panel ---------- */
 export function mountCheckout(container, groups, onChange) {
   const group = "g" + crypto.randomUUID().replaceAll("-", "").slice(0, 20);
-  const S = groups.map(g => ({ g, key: "k" + crypto.randomUUID().replaceAll("-", "").slice(0, 24), est: null, verified: null, changed: false, result: null, err: "" }));
+  const S = groups.map(g => ({ g, key: "k" + crypto.randomUUID().replaceAll("-", "").slice(0, 24), est: null, verified: null, changed: false, result: null, err: "", promo: "", promoMsg: "", promoOk: false }));
   const body = h("div", { class: "stack" });
   const needsReconfirm = () => S.some(s => s.changed);
   const allVerified = () => S.every(s => s.result || s.verified);
@@ -92,6 +92,9 @@ export function mountCheckout(container, groups, onChange) {
         q ? [h("div", { class: "row between" }, h("span", { class: "muted" }, "Subtotal"), h("span", {}, money(q.subtotal ?? q.subtotalMinor))),
           ...(q.breakdown || []).map(b => h("div", { class: "row between" }, h("span", { class: "muted" }, b.label), h("span", {}, "−" + money(b.amountMinor)))),
           h("div", { class: "row between" }, h("b", {}, s.verified ? "Verified total" : "Estimated total"), h("b", {}, money(q.total ?? q.totalMinor)))] : loading(),
+        !s.result && h("form", { class: "promo-apply", onsubmit: async e => { e.preventDefault(); s.promo = e.currentTarget.promo.value.trim(); s.verified = null; draw(); await verify(s); draw(); } },
+          h("input", { name: "promo", value: s.promo, placeholder: "Promo code (optional)", "aria-label": `Promo code for ${g.name}`, maxlength: "24", autocomplete: "off" }), h("button", { class: "button ghost sm", type: "submit" }, "Apply"),
+          s.promoMsg && h("small", { class: s.promoOk ? "form-msg good" : "form-msg err", role: "status" }, s.promoMsg)),
         s.est && !s.verified && h("p", { class: "muted small" }, `Estimated instantly by ${s.est.engine}. Verifying with the shop…`),
         s.verified && s.changed && h("div", { class: "notice err", role: "alert" }, "The verified price is different from your estimate. Please check the updated total and confirm again."),
         !g.acceptingOrders && h("div", { class: "notice err" }, "This shop is not accepting orders right now."),
@@ -104,8 +107,9 @@ export function mountCheckout(container, groups, onChange) {
   async function verify(s) {
     const items = s.g.lines.map(l => ({ productId: l.productId, quantity: l.qty }));
     try {
-      const q = await api("/api/orders/preview", { method: "POST", body: { shopId: s.g.shopId, items } });
-      s.changed = !!s.est && q.totalMinor !== s.est.total; s.verified = q; s.err = "";
+      const q = await api("/api/orders/preview", { method: "POST", body: { shopId: s.g.shopId, items, ...(s.promo ? { promoCode: s.promo } : {}) } });
+      s.promoOk = !!q.promo?.valid; s.promoMsg = q.promo ? (q.promo.valid ? `Code ${q.promo.code} applied.` : q.promo.message) : "";
+      s.changed = !!s.est && !s.promoOk && q.totalMinor !== s.est.total; s.verified = q; s.err = "";
     } catch (e) { s.err = e.message; }
   }
   async function place(ev) {
@@ -113,10 +117,11 @@ export function mountCheckout(container, groups, onChange) {
     for (const s of S.filter(x => !x.result)) {
       const items = s.g.lines.map(l => ({ productId: l.productId, quantity: l.qty }));
       try {
-        const r = await api("/api/orders", { method: "POST", body: { shopId: s.g.shopId, items, idempotencyKey: s.key, checkoutGroup: group, expectedTotalMinor: s.verified.totalMinor ?? s.verified.total } });
+        const r = await api("/api/orders", { method: "POST", body: { shopId: s.g.shopId, items, ...(s.promoOk ? { promoCode: s.promo } : {}), idempotencyKey: s.key, checkoutGroup: group, expectedTotalMinor: s.verified.totalMinor ?? s.verified.total } });
         s.result = r; s.err = ""; cart.clearShop(s.g.uid);
       } catch (e) {
         if (e.status === 409 && e.message.includes("price changed")) { await verify(s); s.changed = true; changedNow = true; s.err = ""; }
+        else if (e.status === 409 && /promo code/i.test(e.message)) { s.promoOk = false; s.promo = ""; s.promoMsg = e.message; await verify(s); s.changed = true; changedNow = true; s.err = ""; }
         else s.err = e.message;
       }
     }

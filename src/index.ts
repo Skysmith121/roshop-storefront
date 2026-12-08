@@ -10,6 +10,9 @@ import * as Premium from "./premium";
 import * as Notifications from "./notifications";
 import * as Admin from "./admin";
 import * as Support from "./support";
+import * as Staff from "./staff";
+import * as Promos from "./promos";
+import * as Announcement from "./announcement";
 import { processProofDeletions, housekeeping, processObjectCleanup } from "./retention";
 
 async function route(request: Request, env: Env): Promise<Response> {
@@ -34,6 +37,7 @@ async function route(request: Request, env: Env): Promise<Response> {
   if (method === "POST" && a === "auth" && b === "logout") return Auth.logout(request, env);
   if (method === "POST" && a === "auth" && b === "recover") return Auth.recover(request, env);
   if (method === "POST" && a === "bootstrap" && b === "owner") return Admin.bootstrapOwner(request, env);
+  if (method === "GET" && a === "announcement" && seg.length === 2) return Announcement.current(env);   // public banner; only a live announcement is ever returned
   if (method === "GET" && a === "setup" && b === "status") {
     const n = await env.DB.prepare("SELECT COUNT(*) AS n FROM accounts WHERE role='platform_owner'").first<{ n: number }>();
     return json({ configured: !!env.BOOTSTRAP_SECRET, ownerExists: (n?.n ?? 0) > 0 });
@@ -41,7 +45,7 @@ async function route(request: Request, env: Env): Promise<Response> {
 
   /* ---- authenticated ---- */
   const user = await requireUser(request, env);
-  if (method === "GET" && a === "auth" && b === "me") return user ? json({ user }) : error("Authentication required.", 401);
+  if (method === "GET" && a === "auth" && b === "me") return user ? json({ user, staff: await Staff.counts(env, user) }) : error("Authentication required.", 401);
   if (!user) return error("Authentication required.", 401);
   if (method !== "GET" && !assertSameOrigin(request)) return error("Invalid request origin.", 403);
   return authed(request, env, user, method, seg);
@@ -66,6 +70,16 @@ async function authed(request: Request, env: Env, user: AuthUser, method: string
     if (is("PATCH", "shops", b, "products", null)) return Shops.updateProduct(request, env, user, b, d);
     if (is("GET", "shops", b, "orders")) return Orders.shopOrders(env, user, b);
     if (is("GET", "shops", b, "customers")) return Shops.listCustomers(env, user, b);
+    /* staff management: the shop's owner only */
+    if (is("GET", "shops", b, "staff")) return Staff.listStaff(env, user, b);
+    if (is("POST", "shops", b, "staff")) return Staff.inviteStaff(request, env, user, b);
+    if (is("PATCH", "shops", b, "staff", null)) return Staff.updateStaff(request, env, user, b, d);
+    if (is("DELETE", "shops", b, "staff", null)) return Staff.removeStaff(env, user, b, d);
+    if (is("GET", "shops", b, "staff-activity")) return Staff.staffActivity(env, user, b);
+    /* shop promo codes: the owner, or staff holding promos_manage (checked inside) */
+    if (is("GET", "shops", b, "promo-codes")) return Promos.listShopPromos(env, user, b);
+    if (is("POST", "shops", b, "promo-codes")) return Promos.createShopPromo(request, env, user, b);
+    if (is("PATCH", "shops", b, "promo-codes", null)) return Promos.updateShopPromo(request, env, user, b, d);
     if (is("GET", "shops", b, "discounts")) return Shops.listDiscounts(env, user, b);
     if (is("POST", "shops", b, "discounts")) return Shops.createDiscount(request, env, user, b);
     if (is("PATCH", "shops", b, "discounts", null)) return Shops.setDiscountActive(request, env, user, b, d);
@@ -80,6 +94,11 @@ async function authed(request: Request, env: Env, user: AuthUser, method: string
     if (is("POST", "shops", b, "media", null)) return Shops.uploadMedia(request, env, user, b, d);
     if (is("DELETE", "shops", b, "media", null)) return Shops.deleteMedia(env, user, b, d);
   }
+
+  /* staff: a person's own invitations and memberships */
+  if (is("GET", "staff", "mine")) return Staff.myMemberships(env, user);
+  if (is("POST", "staff", null, "respond")) return Staff.respondToInvite(request, env, user, b);
+  if (is("POST", "staff", null, "leave")) return Staff.leaveShop(env, user, b);
 
   /* orders */
   if (is("GET", "orders", "mine")) return Orders.myOrders(env, user);
@@ -142,6 +161,13 @@ async function authed(request: Request, env: Env, user: AuthUser, method: string
     if (is("GET", "admin", "settings")) return Admin.getSettings(env);
     if (is("POST", "admin", "settings")) return Admin.setSetting(request, env, user);
     if (is("GET", "admin", "audit")) return Admin.auditList(env);
+    if (is("GET", "admin", "promo-codes")) return Promos.listPlatformPromos(env);
+    if (is("POST", "admin", "promo-codes")) return Promos.createPlatformPromo(request, env, user);
+    if (is("PATCH", "admin", "promo-codes", null)) return Promos.updatePlatformPromo(request, env, user, c);
+    if (is("GET", "admin", "announcement")) return Announcement.adminView(env);
+    if (is("POST", "admin", "announcement")) return Announcement.publish(request, env, user);
+    if (is("POST", "admin", "announcement", "deactivate")) return Announcement.deactivate(env, user);
+    if (is("DELETE", "admin", "announcement")) return Announcement.clear(env, user);
   }
   return error("Not found.", 404);
 }

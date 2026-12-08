@@ -1,8 +1,16 @@
 import type { Env, AuthUser } from "./types";
 import { json, error, id, makeRef, randomToken, digest, audit, readJson, cleanText, rateLimit } from "./security";
 
-const DURATIONS = ["1_month", "12_months", "lifetime"];
-const PLAN_LABEL: Record<string, string> = { "1_month": "1 month", "12_months": "12 months", lifetime: "Lifetime" };
+const DURATIONS = ["1_month", "12_months", "lifetime"];   // plans a shop can BUY (priced in Platform Settings); generated keys may use any whole number of months
+/** Smallest allowed key is 1 month. The ceiling is only a date-overflow guard (SQLite dates end in year 9999): 12,000 months is 1,000 years; Lifetime exists for anything longer. */
+export const MAX_KEY_MONTHS = 12000;
+/** '1_month' -> 1, '12_months' -> 12, '6_months' -> 6; 'lifetime' (or anything else) -> null. */
+export const monthsOf = (code: string) => { const m = /^(\d{1,5})_months?$/.exec(code ?? ""); const n = m ? Number(m[1]) : 0; return n >= 1 && n <= MAX_KEY_MONTHS ? n : null; };
+const monthsCode = (n: number) => (n === 1 ? "1_month" : `${n}_months`);
+const planLabel = (code: string) => (code === "lifetime" ? "Lifetime" : (n => (n === null ? code : n === 1 ? "1 month" : `${n} months`))(monthsOf(code)));
+/** SQL for "base + N calendar months" that clamps to the last day of a shorter month (Jan 31 + 1 month = Feb 28/29), keeps the time of day, and works in UTC. */
+const addMonthsSql = (base: string, n: string) =>
+  `(strftime('%Y-%m-', date(${base},'start of month','+'||${n}||' months')) || printf('%02d', MIN(CAST(strftime('%d',${base}) AS INTEGER), CAST(strftime('%d', date(${base},'start of month','+'||(${n}+1)||' months','-1 day')) AS INTEGER))) || strftime(' %H:%M:%S',${base}))`;
 /** An unused activation key stays valid for this long after it is issued. */
 const KEY_VALID_HOURS = 48;
 const newKeyText = () => "RS-PREM-" + randomToken(16).toUpperCase();
@@ -69,7 +77,7 @@ export async function listPremiumRequests(env: Env) {
 /** Issues a customer-bound key for an approved request and drops the notification in the buyer's inbox, in one transaction. */
 function deliveryStatements(env: Env, o: { keyId: string; keyHash: string; issuedBy: string; requestId: string; shopName: string; duration: string; guard: string }) {
   const title = "Premium purchase approved";
-  const body = `Your ${PLAN_LABEL[o.duration] ?? o.duration} Premium plan for ${o.shopName} is ready. Press “Activate Premium” before the deadline shown; the plan starts only when you activate it.`;
+  const body = `Your ${planLabel(o.duration)} Premium plan for ${o.shopName} is ready. Press “Activate Premium” before the deadline shown; the plan starts only when you activate it.`;
   return [
     env.DB.prepare(`INSERT INTO premium_keys(id,key_hash,kind,purchase_request_id,target_type,target_id,duration_code,recipient_account_id,transferable,issued_by,expires_at)
       SELECT ?,?,'purchase',id,'shop',target_id,duration_code,buyer_account_id,0,?,datetime('now',?) FROM premium_purchase_requests WHERE id=? ${o.guard}`)
@@ -137,11 +145,20 @@ export async function activateKey(env: Env, user: AuthUser, keyId: string, shopI
   if (shop.premium_lifetime && key.duration_code !== "lifetime") return error("This shop already has Lifetime Premium, so a timed plan would add nothing.", 409);
 
   const token = randomToken(12), mine = "EXISTS(SELECT 1 FROM premium_keys WHERE id=?1 AND claim_token=?2)";
-  const apply = key.duration_code === "lifetime"
+  const months = key.duration_code === "lifetime" ? null : monthsOf(key.duration_code);
+  if (key.duration_code !== "lifetime" && months === null) return error("This activation has an invalid duration. Ask the platform for a new one.", 409);
+  if (months !== null) {
+    // Refuse before the key is used if the new end date would not fit in a date (only reachable by stacking absurdly long keys).
+    const probe = await env.DB.prepare(`SELECT ${addMonthsSql("CASE WHEN premium_until IS NOT NULL AND premium_until > datetime('now') THEN premium_until ELSE datetime('now') END", "?2")} AS until FROM shops WHERE id=?1`).bind(shopId, months).first<{ until: string | null }>();
+    if (!probe?.until) return error("That duration is too long to add to this shop. Nothing was used.", 409);
+  }
+  // The activation moment is the key's own redeemed_at (set by the claim in the same transaction), never the day the key was generated.
+  const act = "(SELECT redeemed_at FROM premium_keys WHERE id=?1 AND claim_token=?2)";
+  const base = `CASE WHEN premium_until IS NOT NULL AND premium_until > ${act} THEN premium_until ELSE ${act} END`;
+  const apply = months === null
     ? env.DB.prepare(`UPDATE shops SET premium_lifetime=1,premium_until=NULL,updated_at=datetime('now') WHERE id=?3 AND ${mine}`).bind(key.id, token, shopId)
-    // Premium time starts now; a renewal stacks onto remaining time. Lifetime shops are never touched.
-    : env.DB.prepare(`UPDATE shops SET premium_until=CASE WHEN premium_until IS NOT NULL AND premium_until > datetime('now') THEN datetime(premium_until,?4) ELSE datetime('now',?4) END,updated_at=datetime('now') WHERE id=?3 AND premium_lifetime=0 AND ${mine}`)
-        .bind(key.id, token, shopId, key.duration_code === "1_month" ? "+1 months" : "+12 months");
+    // Premium time starts at activation; a renewal stacks onto remaining time. Lifetime shops are never touched.
+    : env.DB.prepare(`UPDATE shops SET premium_until=${addMonthsSql(base, "?4")},updated_at=datetime('now') WHERE id=?3 AND premium_lifetime=0 AND ${mine}`).bind(key.id, token, shopId, months);
   let res;
   try {
     res = await env.DB.batch([
@@ -185,8 +202,15 @@ export async function generateKeys(request: Request, env: Env, user: AuthUser) {
   const b = await readJson(request);
   const num = (v: unknown, d: number) => (v === undefined || v === null || v === "" ? d : Number(v));
   const count = num(b?.count, 1), hours = num(b?.validityHours, KEY_VALID_HOURS), label = b?.label ? cleanText(b.label, 0, 120) : "";
-  if (!b || !DURATIONS.includes(b.duration) || !Number.isInteger(count) || count < 1 || count > 50 || !Number.isInteger(hours) || hours < 1 || hours > 720 || label === null)
-    return error("Choose a plan, a quantity from 1 to 50, a validity of 1-720 hours and a label under 120 characters.");
+  // Duration is validated here, never trusted from the browser: "lifetime", or a whole number of months >= 1 (legacy plan codes still accepted).
+  const months = b?.durationMonths === undefined || b?.durationMonths === null || b?.durationMonths === "" ? (typeof b?.duration === "string" ? monthsOf(b.duration) : null) : Number(b.durationMonths);
+  const lifetime = b?.duration === "lifetime" && (b?.durationMonths === undefined || b?.durationMonths === null || b?.durationMonths === "");
+  if (!lifetime && (months === null || !Number.isInteger(months) || months < 1))
+    return error("Choose Lifetime, or a whole number of months of at least 1.");
+  if (!lifetime && months !== null && months > MAX_KEY_MONTHS) return error(`The longest timed key is ${MAX_KEY_MONTHS} months (a date-range limit). Use Lifetime for anything longer.`);
+  if (!b || !Number.isInteger(count) || count < 1 || count > 50 || !Number.isInteger(hours) || hours < 1 || hours > 720 || label === null)
+    return error("Choose a quantity from 1 to 50, a validity of 1-720 hours and a label under 120 characters.");
+  const durationCode = lifetime ? "lifetime" : monthsCode(months as number);
   const uname = typeof b.recipientUsername === "string" ? b.recipientUsername.trim() : "";
   let recipientId: string | null = null;
   if (uname) {
@@ -200,9 +224,9 @@ export async function generateKeys(request: Request, env: Env, user: AuthUser) {
   const items = Array.from({ length: count }, () => ({ id: id("key_"), text: newKeyText() }));
   await env.DB.batch(await Promise.all(items.map(async k => env.DB.prepare(
     `INSERT INTO premium_keys(id,key_hash,kind,duration_code,recipient_account_id,transferable,label,issued_by,expires_at) VALUES(?,?,'giveaway',?,?,?,?,?,datetime('now',?))`)
-    .bind(k.id, await digest(k.text), b.duration, recipientId, transferable ? 1 : 0, label, user.id, `+${hours} hours`))));
+    .bind(k.id, await digest(k.text), durationCode, recipientId, transferable ? 1 : 0, label, user.id, `+${hours} hours`))));
   const first = await env.DB.prepare("SELECT expires_at FROM premium_keys WHERE id=?").bind(items[0].id).first<{ expires_at: string }>();
-  await audit(env, user.id, "premium.key.generate", "premium_key", items[0].id, "success", { count, duration: b.duration, label, recipient: uname || null, transferable, keyIds: items.map(k => k.id) });
+  await audit(env, user.id, "premium.key.generate", "premium_key", items[0].id, "success", { count, duration: durationCode, label, recipient: uname || null, transferable, keyIds: items.map(k => k.id) });
   return json({ ok: true, keys: items.map(k => k.text), expiresAt: first?.expires_at ?? null, message: "Copy these keys now. Only their hashes are stored, so they cannot be shown again." }, 201);
 }
 

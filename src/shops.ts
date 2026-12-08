@@ -2,6 +2,7 @@ import type { Env, AuthUser } from "./types";
 import { json, error, id, makeUid, makeRef, audit, premiumSql, readJson, cleanText, rateLimit, looksLikeBot, activeBucket, r2Enabled } from "./security";
 import { imageInfo } from "./images";
 import { ICONS, COLORS, getSettings, effectiveTiers, tierFor, isPremium } from "./loyalty";
+import { shopAccess } from "./staff";
 
 /** The only offerings the marketplace supports. */
 export const CATEGORIES = ["Robux via Plus", "In-Game Gifting"];
@@ -288,7 +289,7 @@ export async function deleteDiscount(env: Env, user: AuthUser, shopId: string, d
 
 /* ================= Customers ================= */
 export async function listCustomers(env: Env, user: AuthUser, shopId: string) {
-  if (!await ownedShop(env, user, shopId)) return notFound();
+  if (!await shopAccess(env, user, shopId, "customers_view")) return notFound();   // owner, or staff the owner allowed to see customers
   const rows = (await env.DB.prepare(`SELECT a.uid,a.username,COUNT(*) AS orders_total,
       SUM(CASE WHEN o.status='completed' THEN 1 ELSE 0 END) AS completed,
       COALESCE(SUM(CASE WHEN o.status='completed' THEN o.total_minor ELSE 0 END),0) AS spend,MAX(o.created_at) AS last_order
