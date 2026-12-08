@@ -17,7 +17,7 @@
       "binding": "DB",
       "database_name": "storefront-db",
       // STEP 1 of deployment: replace with the Database ID shown in the Cloudflare dashboard (Storage & Databases > D1).
-      "database_id": "REPLACE_WITH_YOUR_D1_DATABASE_ID",
+      "database_id": "cafe28e1-1fb8-4a81-b80f-2d1792931f6f",
       "migrations_dir": "migrations"
     }
   ],
