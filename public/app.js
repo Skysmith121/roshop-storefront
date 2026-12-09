@@ -7,12 +7,15 @@ import { cart, mountCheckout, buildGroup, cartPage } from "./checkout.js";
 import { qrPanel, clearPayUi, prunePayUi } from "./qr.js";
 import { mountWidget, helpPage } from "./assistant/core/index.js";
 import { STEPS, CATS as ASSIST_CATS, validateAnswer } from "./assistant/applications/steps.js";
+import { setChildren } from "./dom-safe.js";
+import { readSnapshot, writeSnapshot } from "./marketplace-cache.js";
 
 const app = document.querySelector("#app");
 // Single source of truth for offerings: the same list the application assistant uses (Robux via Plus, In-Game Gifting).
 const CATS = ASSIST_CATS;
 // nodesOnly drops null / undefined / false, which replaceChildren would otherwise print as the literal words "null" and "false".
-const show = (...nodes) => { app.replaceChildren(...nodesOnly(nodes)); };
+// setChildren names the missing selector ("#app") instead of throwing a raw null error.
+const show = (...nodes) => { setChildren("#app", nodes); };
 const nextParam = () => new URLSearchParams(location.search).get("next");
 const safeNext = p => (p && /^\/[^/\\]/.test(p) ? p : "/");
 /* Floating controls (Help, toasts) clear a sticky bottom bar. Its overlap with the bottom of the screen is published as --dock (see styles.css),
@@ -84,7 +87,7 @@ const routes = [
   [/^\/dashboard(?:\/([^/]+))?(?:\/([a-z]+))?$/, (a, b) => dashboardPage(show, a, b)], [/^\/owner(?:\/([a-z]+))?$/, a => ownerPage(show, a)], [/^\/staff(?:\/([^/]+))?(?:\/([a-z]+))?$/, (a, b) => staffPage(show, a, b)]
 ];
 state.render = async () => {
-  renderNav(); refreshUnread(); document.querySelector("#subnav")?.replaceChildren(); show(loading()); syncDock(); window.scrollTo(0, 0);
+  renderNav(); refreshUnread(); setChildren("#subnav", [], { optional: true }); show(loading()); syncDock(); window.scrollTo(0, 0);
   const path = location.pathname.replace(/\/+$/, "") || "/";
   for (const [re, fn] of routes) {
     const m = re.exec(path); if (!m) continue;
@@ -119,6 +122,9 @@ function icon(name, cls = "lp-i") {
   for (const d of ICONS[name] || []) { const p = document.createElementNS(SVG_NS, "path"); p.setAttribute("d", d); s.append(p); }
   return s;
 }
+
+const MARKET_COOLDOWN_MS = 5 * 60 * 1000; // a returning tab / re-mounted marketplace re-checks at most this often
+let marketLastCheck = 0;
 
 async function home() {
   let q = "", category = "", sort = "popular", page = 1, verifiedOnly = false, premiumOnly = false, token = 0;
@@ -182,6 +188,7 @@ async function home() {
   const logoImg = h("img", { class: "lp-art-logo", src: "/roshop-logo.png", alt: "", loading: "eager", decoding: "async" });
   logoImg.addEventListener("error", () => logoImg.remove());
   const topGrid = h("div", { class: "shops lp-top" });
+  const refreshBtn = h("button", { class: "button ghost sm", type: "button", onclick: () => refresh() }, "Refresh");
   const topSection = h("section", { class: "section lp-section", id: "top-shops", "aria-labelledby": "top-h", hidden: true },
     h("div", { class: "lp-head" }, h("div", { class: "lp-head-main" }, h("span", { class: "lp-hico" }, icon("star", "lp-i lg")), h("div", {}, h("h2", { id: "top-h", tabindex: "-1" }, "High-Rated Shops"), h("p", { class: "muted" }, "Ranked by completed orders, the track record each shop has earned.")))),
     topGrid);
@@ -211,7 +218,7 @@ async function home() {
         offer(CATS[0], "robux", "bag", "Compare shops that sell Robux via Plus, each with its own prices and order history."),
         offer(CATS[1], "gift", "gift", "Shops that send gifts to you inside the game. Check each listing before you order."))),
     topSection,
-    h("section", { class: "section lp-section", id: "shops", "aria-labelledby": "shops-h" }, heading,
+    h("section", { class: "section lp-section", id: "shops", "aria-labelledby": "shops-h" }, h("div", { class: "row between" }, heading, refreshBtn),
       h("div", { class: "lp-filterbox" }, h("div", { class: "filters" }, search,
         h("div", { class: "lp-fgroup" }, h("span", { class: "lp-flabel" }, "Offering"), chips),
         h("div", { class: "lp-fgroup" }, h("span", { class: "lp-flabel" }, "Show only"), flags))),
@@ -229,21 +236,68 @@ async function home() {
       h("a", { class: "button", href: "/apply" }, "Apply to sell")));
   // Section links live in the sticky header (#subnav) while the landing page is showing; state.render empties it on every navigation.
   const jump = (text, id, fn) => h("a", { href: "#" + id, onclick: e => { e.preventDefault(); fn(); } }, text);
-  document.querySelector("#subnav").replaceChildren(
+  setChildren("#subnav", [
     jump("Categories", "categories", () => scrollToEl(document.getElementById("cats-h"))),
     jump("Shops", "shops", toShops),
     jump("High-rated", "top-shops", () => scrollToEl(document.getElementById(topSection.hidden ? "shops-h" : "top-h"))),
-    jump("How it works", "how", () => scrollToEl(document.getElementById("how-h"))));
-  api("/api/marketplace/stats").then(s => { stats.textContent = `${s.shops} open shop${s.shops === 1 ? "" : "s"} · ${s.completedOrders} completed order${s.completedOrders === 1 ? "" : "s"}`; }).catch(() => {});
+    jump("How it works", "how", () => scrollToEl(document.getElementById("how-h")))], { optional: true });
+  /* ---- cache-first data (stale-while-revalidate, no polling) ----
+     1. Paint the cached public snapshot from IndexedDB immediately (first visit: calm in-place loading state).
+     2. One check against the API: stats + first page of shops. Only when the result differs from the cache is IndexedDB rewritten and the page redrawn.
+     3. Later checks happen only when the tab becomes visible again after a cooldown, or on the Refresh button. No timers; a hidden tab makes no requests. */
+  let cachedSig = null, painted = false, checking = false;
+  const defaultView = () => !q && !category && sort === "popular" && !flagged();
+  const paintStats = st => { stats.textContent = `${st.shops} open shop${st.shops === 1 ? "" : "s"} · ${st.completedOrders} completed order${st.completedOrders === 1 ? "" : "s"}`; };
   // High-Rated Shops: the marketplace has no star ratings yet, so reputation is the completed-order record the API already returns.
   // Top four shops with at least one completed order; if there are none yet the shelf explains that instead of showing zero-order shops as "high rated".
-  api("/api/marketplace/shops?sort=popular&page=1").then(r => {
-    const top = r.shops.filter(s => s.completedOrders > 0).slice(0, 4);
-    topGrid.replaceChildren(...top.map((s, i) => { const c = shopCard(s); c.prepend(h("span", { class: "lp-rank" }, "#" + (i + 1))); return c; }));
-    if (!top.length) topGrid.replaceChildren(empty("No completed orders yet.", "High-rated shops appear here once shops start completing orders."));
+  const paintTop = list => {
+    const top = list.filter(s => s.completedOrders > 0).slice(0, 4);
+    topGrid.replaceChildren(...(top.length ? top.map((s, i) => { const c = shopCard(s); c.prepend(h("span", { class: "lp-rank" }, "#" + (i + 1))); return c; }) : [empty("No completed orders yet.", "High-rated shops appear here once shops start completing orders.")]));
     topSection.hidden = false;
-  }).catch(() => {}); // the shelf is optional; the directory below reports its own errors
-  await load(true);
+  };
+  const paintGrid = d => {
+    token++; page = 1; // any older in-flight search response is now stale
+    grid.replaceChildren(...d.shops.map(shopCard)); status.replaceChildren(); more.hidden = !d.hasMore;
+    if (!d.shops.length) status.replaceChildren(empty("No shops are open yet.", "Check back soon."));
+  };
+  // Stats and the High-Rated shelf always follow fresh data; the directory grid is only redrawn while the person is on the default view
+  // and has not loaded further pages, so a background update never disturbs a search, a filter or a "Show more" in progress.
+  const apply = d => { paintStats(d.stats); paintTop(d.shops); if (defaultView() && page === 1) paintGrid(d); painted = true; };
+  const fetchSnapshot = async () => {
+    const [st, r] = await Promise.all([api("/api/marketplace/stats"), api("/api/marketplace/shops?sort=popular&page=1")]);
+    return { stats: { shops: st.shops, completedOrders: st.completedOrders }, shops: r.shops, hasMore: !!r.hasMore };
+  };
+  // Resolves "changed" | "same" | "skipped" | "error".
+  async function check({ force = false } = {}) {
+    if (document.hidden || checking || !grid.isConnected) return "skipped";
+    if (!force && Date.now() - marketLastCheck < MARKET_COOLDOWN_MS) return "skipped";
+    checking = true;
+    try {
+      const data = await fetchSnapshot(); marketLastCheck = Date.now();
+      const sig = JSON.stringify(data);
+      if (sig === cachedSig) return "same";
+      cachedSig = sig; apply(data); await writeSnapshot(data, sig); // overwrite IndexedDB only when the data actually changed
+      return "changed";
+    } catch (e) {
+      if (!painted) status.replaceChildren(errorPanel(e, retry)); // with a cached page on screen a failed check stays silent
+      return "error";
+    } finally { checking = false; }
+  }
+  // "Try again": clear the error, show a clean loading state, run a fresh check.
+  function retry() { status.replaceChildren(loading()); check({ force: true }); }
+  async function refresh() {
+    refreshBtn.disabled = true;
+    try {
+      if (!defaultView()) load(true);
+      const r = await check({ force: true });
+      if (r === "same") toast("Marketplace is up to date."); else if (r === "changed") toast("Marketplace updated."); else if (r === "error") toast("Could not refresh. Check your connection and try again.", true);
+    } finally { refreshBtn.disabled = false; }
+  }
+  const onVisible = () => { if (!grid.isConnected) { document.removeEventListener("visibilitychange", onVisible); return; } if (!document.hidden) check(); };
+  document.addEventListener("visibilitychange", onVisible);
+  const snap = await readSnapshot();
+  if (snap) { cachedSig = snap.sig; apply(snap.data); } else status.replaceChildren(loading());
+  check(); // one lightweight check on mount (deferred by the visibility handler if the tab opened in the background)
 }
 
 /* ---------- shop page + cart + checkout ---------- */
