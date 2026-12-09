@@ -5,6 +5,7 @@ import { startAnnouncements } from "./announcement.js";
 import { notificationsPage } from "./notifications.js";
 import { cart, mountCheckout, buildGroup, cartPage } from "./checkout.js";
 import { qrPanel, clearPayUi, prunePayUi } from "./qr.js";
+import { premiumPage, checkoutPage, premiumOrdersView, ordersSwitch } from "./premium.js";
 import { mountWidget, helpPage } from "./assistant/core/index.js";
 import { STEPS, CATS as ASSIST_CATS, validateAnswer } from "./assistant/applications/steps.js";
 import { setChildren } from "./dom-safe.js";
@@ -84,7 +85,7 @@ state.refreshMe = async () => { await loadMe(); renderNav(); };
 const routes = [
   [/^\/$/, home], [/^\/shop\/(RS[A-Z0-9]{10})$/, shopPage], [/^\/profile\/(.+)$/, profilePage],
   [/^\/login$/, loginPage], [/^\/register$/, registerPage], [/^\/recover$/, recoverPage], [/^\/account$/, accountPage],
-  [/^\/apply(?:\/(APP-[A-Z0-9]+))?$/, applyPage], [/^\/orders$/, ordersPage], [/^\/notifications$/, () => state.me ? notificationsPage(show) : needLogin()], [/^\/cart$/, () => cartPage(show)], [/^\/help$/, () => helpPage(show)], [/^\/setup$/, setupPage],
+  [/^\/apply(?:\/(APP-[A-Z0-9]+))?$/, applyPage], [/^\/orders$/, ordersPage], [/^\/premium$/, () => premiumPage(show)], [/^\/premium\/checkout\/(pcs_[a-f0-9]{32})$/, sid => checkoutPage(show, sid)], [/^\/notifications$/, () => state.me ? notificationsPage(show) : needLogin()], [/^\/cart$/, () => cartPage(show)], [/^\/help$/, () => helpPage(show)], [/^\/setup$/, setupPage],
   // Documentation, Terms of Use and Privacy Policy (content in legal-docs.js, legal-terms.js, legal-privacy.js; the longer names are accepted too).
   [/^\/(?:docs|documentation)$/, () => legalPage(show, "docs")], [/^\/(?:terms|terms-of-use)$/, () => legalPage(show, "terms")], [/^\/(?:privacy|privacy-policy)$/, () => legalPage(show, "privacy")],
   [/^\/dashboard(?:\/([^/]+))?(?:\/([a-z]+))?$/, (a, b) => dashboardPage(show, a, b)], [/^\/owner(?:\/([a-z]+))?$/, a => ownerPage(show, a)], [/^\/staff(?:\/([^/]+))?(?:\/([a-z]+))?$/, (a, b) => staffPage(show, a, b)]
@@ -202,7 +203,7 @@ async function home() {
         h("p", { class: "lead" }, "Compare independent shops for Robux via Plus and In-Game Gifting, each with its own profile, prices and a visible record of completed orders."),
         h("div", { class: "hero-actions" },
           h("a", { class: "button lg", href: "#shops", onclick: e => { e.preventDefault(); toShops(); } }, "Browse Shops →"),
-          h("a", { class: "button ghost lg", href: "/help?topic=premium" }, icon("crown"), "Get Premium →")),
+          h("a", { class: "button ghost lg", href: "/premium" }, icon("crown"), "Get Premium →")),
         stats),
       h("div", { class: "lp-art", "aria-hidden": "true" },
         h("span", { class: "lp-art-glow" }), logoImg,
@@ -229,7 +230,7 @@ async function home() {
     h("section", { class: "lp-premium", "aria-labelledby": "prem-h" },
       h("span", { class: "lp-pico" }, icon("crown", "lp-i xl")),
       h("div", {}, h("h2", { id: "prem-h" }, "Upgrade to RoShop Premium"), h("p", {}, "Premium shops get a Premium badge, a custom logo and banner, and unlimited loyalty tiers.")),
-      h("a", { class: "button lg", href: "/help?topic=premium" }, "Get Premium →")),
+      h("a", { class: "button lg", href: "/premium" }, "Get Premium →")),
     h("section", { class: "section lp-section", id: "how", "aria-labelledby": "how-h" }, h("h2", { id: "how-h", tabindex: "-1" }, "How ordering works"),
       h("div", { class: "steps-wrap" }, h("ol", { class: "steps" },
         h("li", {}, h("div", {}, h("b", {}, "Choose an offering"), h("span", {}, "Pick Robux via Plus or In-Game Gifting."))),
@@ -455,6 +456,7 @@ async function applyPage(ref) {
 /* ---------- customer orders ---------- */
 async function ordersPage() {
   if (!state.me) return needLogin();
+  if (new URLSearchParams(location.search).get("view") === "premium") return premiumOrdersView(show);   // Orders > Premium Activation (public/premium.js)
   const { orders, proofsEnabled } = await api("/api/orders/mine");
   prunePayUi(orders.filter(o => ["awaiting_payment", "pending", "payment_review"].includes(o.status)).map(o => o.id));   // forget a saved QR view whose order is no longer waiting for payment
   const item = o => {
@@ -468,7 +470,7 @@ async function ordersPage() {
       h("div", { class: "row" }, h("a", { class: "button sm ghost", href: "/help?order=" + o.reference }, "Get help"), h("a", { class: "button sm ghost", href: "/help?topic=payments" }, "Payment help")),
       ["awaiting_payment", "pending", "payment_review"].includes(o.status) && h("button", { class: "button sm danger", onclick: async () => { if (!confirm("Cancel this order?")) return; try { await api(`/api/orders/${o.id}/status`, { method: "POST", body: { status: "cancelled" } }); toast("Order cancelled."); state.render(); } catch (e) { toast(e.message, true); } } }, "Cancel order"));
   };
-  show(h("div", { class: "section stack" }, h("h1", {}, "My orders"), orders.length ? orders.map(item) : empty("You have not placed any orders yet.", "Orders you place will show up here.")));
+  show(h("div", { class: "section stack" }, h("h1", {}, "My orders"), ordersSwitch("orders"), orders.length ? orders.map(item) : empty("You have not placed any orders yet.", "Orders you place will show up here.")));
 }
 
 /* ---------- display settings: text size (Small / Default / Large / Extra Large) and theme, with reset ---------- */

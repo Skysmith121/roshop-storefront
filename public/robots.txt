@@ -1,0 +1,3 @@
+User-agent: *
+Disallow: /premium/checkout/
+Disallow: /api/

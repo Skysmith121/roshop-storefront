@@ -697,3 +697,22 @@ html.qr-lock,html.qr-lock body{overflow:hidden}
 .legal-end{margin:.5rem 0 0}
 .foot-legal{font-size:var(--fs-meta)}
 .help-docs{margin:.25rem 0 0}
+
+/* ---------- Premium checkout, Orders > Premium Activation and Owner payment methods (premium.js) ---------- */
+.seg{display:inline-flex;gap:.25rem;padding:.25rem;border:1px solid var(--line);border-radius:var(--pill);background:var(--surface);justify-self:start;max-width:100%;overflow-x:auto}
+.seg a,.seg-btn{display:inline-flex;align-items:center;min-height:2.5rem;padding:0 1rem;border:0;border-radius:var(--pill);background:transparent;color:var(--muted);font:inherit;font-weight:650;text-decoration:none;cursor:pointer;white-space:nowrap}
+.seg a:hover,.seg-btn:hover{background:var(--surface-2);color:var(--strong)}
+.seg a[aria-current],.seg-btn[aria-pressed="true"]{background:var(--accent);color:var(--on-accent);font-weight:750}
+.seg a:focus-visible,.seg-btn:focus-visible{outline:3px solid var(--focus);outline-offset:2px}
+.stack[hidden]{display:none}
+.pm-text{white-space:pre-wrap;overflow-wrap:anywhere;margin:0}
+.choices{display:grid;gap:.5rem}
+.choice{display:flex;align-items:center;gap:.6rem;padding:.7rem .9rem;border:1px solid var(--line);border-radius:var(--r);background:var(--surface);cursor:pointer;font-weight:650;color:var(--text);min-height:2.75rem}
+.choice:has(input:checked){border-color:var(--accent);background:var(--bg-raise)}
+.price-grid{display:grid;gap:1rem}
+@media(min-width:40rem){.price-grid{grid-template-columns:repeat(3,minmax(0,1fr))}}
+.price-card{text-align:center}
+.price-card h3{margin:0}
+.price{margin:0;font-size:var(--fs-h3);font-weight:750;color:var(--strong)}
+.proof-img{display:block;max-width:min(100%,24rem);height:auto;border:1px solid var(--line);border-radius:var(--r-sm);background:#fff}
+.timeline{list-style:none;margin:0;padding:0;display:grid;gap:.4rem}
