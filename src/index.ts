@@ -7,6 +7,7 @@ import * as Shops from "./shops";
 import * as Loyalty from "./loyalty";
 import * as Orders from "./orders";
 import * as Premium from "./premium";
+import * as Checkout from "./premiumCheckout";
 import * as Notifications from "./notifications";
 import * as Admin from "./admin";
 import * as Support from "./support";
@@ -33,6 +34,7 @@ async function route(request: Request, env: Env): Promise<Response> {
     if (b === "shops" && seg.length === 4) return Market.shopDetail(env, c, await requireUser(request, env));
     if (b === "stats") return Market.stats(env);
   }
+  if (method === "GET" && a === "premium" && b === "info" && seg.length === 3) return Premium.premiumInfo(env);   // public Premium page: plans and prices only
   if (method === "POST" && a === "auth" && b === "register") return Auth.register(request, env);
   if (method === "POST" && a === "auth" && b === "login") return Auth.login(request, env);
   if (method === "POST" && a === "auth" && b === "logout") return Auth.logout(request, env);
@@ -125,10 +127,18 @@ async function authed(request: Request, env: Env, user: AuthUser, method: string
   if (is("GET", "track", null)) return Support.track(env, user, b);
 
   /* premium */
-  if (is("GET", "premium", "info")) return Premium.premiumInfo(env);
   if (is("GET", "premium", "requests")) return Premium.myPremiumRequests(env, user);
   if (is("POST", "premium", "requests")) return Premium.createPremiumRequest(request, env, user);
   if (is("POST", "premium", "redeem")) return Premium.redeemPremiumKey(request, env, user);
+  /* premium secured checkout: a session belongs to ONE account (checked inside every handler), expires after 30 minutes and takes ONE proof submission */
+  if (is("POST", "premium", "checkout-sessions")) return Checkout.createSession(request, env, user);
+  if (is("GET", "premium", "checkout-sessions", null)) return Checkout.getSession(env, user, c);
+  if (is("POST", "premium", "checkout-sessions", null, "submit")) return Checkout.submitProof(request, env, user, c);
+  if (is("POST", "premium", "checkout-sessions", null, "cancel")) return Checkout.cancelSession(env, user, c);
+  if (is("GET", "premium", "checkout-sessions", null, "methods", null, "qr")) return Checkout.sessionQr(request, env, user, c, e);
+  if (is("GET", "premium", "tickets")) return Checkout.myTickets(env, user);
+  if (is("GET", "premium", "tickets", "status")) return Checkout.ticketStatus(env, user, new URL(request.url));
+  if (is("GET", "premium", "tickets", null, "proof")) return Checkout.ticketProof(env, user, c);   // the submitting customer or a Platform Owner only (checked inside)
 
   /* notifications inbox (own records only) */
   if (is("GET", "notifications")) return Notifications.listNotifications(env, user);
@@ -162,7 +172,18 @@ async function authed(request: Request, env: Env, user: AuthUser, method: string
     if (is("GET", "admin", "premium-requests")) return Premium.listPremiumRequests(env);
     if (is("POST", "admin", "premium-requests", null, "review")) return Premium.reviewPremiumRequest(request, env, user, c);
     if (is("POST", "admin", "premium-requests", null, "revoke-key")) return Premium.revokeKeys(env, user, c);
-    if (is("GET", "admin", "premium-keys")) return Premium.listKeys(env);
+        if (is("GET", "admin", "premium-payment-methods")) return Checkout.listMethods(env, user);
+    if (is("POST", "admin", "premium-payment-methods")) return Checkout.createMethod(request, env, user);
+    if (is("POST", "admin", "premium-payment-methods", "reorder")) return Checkout.reorderMethods(request, env, user);
+    if (is("PATCH", "admin", "premium-payment-methods", null)) return Checkout.updateMethod(request, env, user, c);
+    if (is("DELETE", "admin", "premium-payment-methods", null)) return Checkout.deleteMethod(env, user, c);
+    if (is("GET", "admin", "premium-payment-methods", null, "qr")) return Checkout.methodQrImage(request, env, user, c);
+    if (is("POST", "admin", "premium-payment-methods", null, "qr")) return Checkout.uploadMethodQr(request, env, user, c);
+    if (is("DELETE", "admin", "premium-payment-methods", null, "qr")) return Checkout.deleteMethodQr(env, user, c);
+    if (is("GET", "admin", "premium-activations")) return Checkout.adminList(env, user, new URL(request.url));
+    if (is("GET", "admin", "premium-activations", null)) return Checkout.adminDetail(env, user, c);
+    if (is("POST", "admin", "premium-activations", null, "review")) return Checkout.adminReview(request, env, user, c);
+  if (is("GET", "admin", "premium-keys")) return Premium.listKeys(env);
     if (is("POST", "admin", "premium-keys")) return Premium.generateKeys(request, env, user);
     if (is("POST", "admin", "premium-keys", null, "revoke")) return Premium.revokeKey(env, user, c);
     if (is("GET", "admin", "settings")) return Admin.getSettings(env);

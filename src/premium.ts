@@ -1,15 +1,15 @@
 import type { Env, AuthUser } from "./types";
-import { json, error, id, makeRef, randomToken, digest, audit, readJson, cleanText, rateLimit } from "./security";
+import { json, error, id, makeRef, randomToken, digest, audit, readJson, cleanText, rateLimit, activeBucket } from "./security";
 
-const DURATIONS = ["1_month", "12_months", "lifetime"];   // plans a shop can BUY (priced in Platform Settings); generated keys may use any whole number of months
+export const DURATIONS = ["1_month", "12_months", "lifetime"];   // plans a shop can BUY (priced in Platform Settings); generated keys may use any whole number of months
 /** Smallest allowed key is 1 month. The ceiling is only a date-overflow guard (SQLite dates end in year 9999): 12,000 months is 1,000 years; Lifetime exists for anything longer. */
 export const MAX_KEY_MONTHS = 12000;
 /** '1_month' -> 1, '12_months' -> 12, '6_months' -> 6; 'lifetime' (or anything else) -> null. */
 export const monthsOf = (code: string) => { const m = /^(\d{1,5})_months?$/.exec(code ?? ""); const n = m ? Number(m[1]) : 0; return n >= 1 && n <= MAX_KEY_MONTHS ? n : null; };
 const monthsCode = (n: number) => (n === 1 ? "1_month" : `${n}_months`);
-const planLabel = (code: string) => (code === "lifetime" ? "Lifetime" : (n => (n === null ? code : n === 1 ? "1 month" : `${n} months`))(monthsOf(code)));
+export const planLabel = (code: string) => (code === "lifetime" ? "Lifetime" : (n => (n === null ? code : n === 1 ? "1 month" : `${n} months`))(monthsOf(code)));
 /** SQL for "base + N calendar months" that clamps to the last day of a shorter month (Jan 31 + 1 month = Feb 28/29), keeps the time of day, and works in UTC. */
-const addMonthsSql = (base: string, n: string) =>
+export const addMonthsSql = (base: string, n: string) =>
   `(strftime('%Y-%m-', date(${base},'start of month','+'||${n}||' months')) || printf('%02d', MIN(CAST(strftime('%d',${base}) AS INTEGER), CAST(strftime('%d', date(${base},'start of month','+'||(${n}+1)||' months','-1 day')) AS INTEGER))) || strftime(' %H:%M:%S',${base}))`;
 /** An unused activation key stays valid for this long after it is issued. */
 const KEY_VALID_HOURS = 48;
@@ -19,7 +19,7 @@ async function setting(env: Env, key: string) {
   return (await env.DB.prepare("SELECT value FROM platform_settings WHERE key=?").bind(key).first<{ value: string }>())?.value ?? "";
 }
 
-/** Public-to-logged-in: what Premium Shop costs and how to pay. */
+/** Public: what Premium Shop costs. Payment instructions and QR codes are NEVER included here; they exist only inside an authenticated checkout session. */
 export async function premiumInfo(env: Env) {
   const rows = (await env.DB.prepare("SELECT key,value FROM platform_settings WHERE key LIKE 'premium_%' OR key='shop_premium_enabled'").all<any>()).results;
   const m = Object.fromEntries(rows.map(r => [r.key, r.value]));
@@ -27,11 +27,10 @@ export async function premiumInfo(env: Env) {
   // A duration is offered only if the Platform Owner set a price AND left it available.
   const prices: Record<string, number | null> = {};
   for (const d of DURATIONS) prices[d] = m[`premium_available_${d}`] === "false" ? null : price(`premium_price_${d}`);
-  return json({
-    salesEnabled: m.premium_sales_enabled === "true" && m.shop_premium_enabled === "true",
-    prices,
-    paymentInstructions: m.premium_payment_instructions ?? "", currency: "PHP"
-  });
+  // Checkout needs at least one active payment method AND file storage for the proof upload. Only the yes/no is public.
+  let checkoutAvailable = false;
+  try { checkoutAvailable = ((await env.DB.prepare("SELECT COUNT(*) AS n FROM premium_payment_methods WHERE active=1").first<{ n: number }>())?.n ?? 0) > 0 && !!(await activeBucket(env, "proofs")); } catch { /* checkout migration not applied yet */ }
+  return json({ salesEnabled: m.premium_sales_enabled === "true" && m.shop_premium_enabled === "true", prices, checkoutAvailable, currency: "PHP" });
 }
 
 export async function myPremiumRequests(env: Env, user: AuthUser) {
@@ -39,24 +38,9 @@ export async function myPremiumRequests(env: Env, user: AuthUser) {
   return json({ requests: rows.results });
 }
 
-export async function createPremiumRequest(request: Request, env: Env, user: AuthUser) {
-  if (await setting(env, "premium_sales_enabled") !== "true" || await setting(env, "shop_premium_enabled") !== "true") return error("Premium Shop purchases are not open yet.", 503);
-  const b = await readJson(request);
-  const method = cleanText(b?.paymentMethod, 2, 80), txn = b?.transactionReference ? cleanText(b.transactionReference, 0, 120) : "", note = b?.proofNote ? cleanText(b.proofNote, 0, 500) : "";
-  if (!b || b.targetType !== "shop" || typeof b.targetId !== "string" || !DURATIONS.includes(b.duration) || !method || txn === null || note === null) return error("Choose a shop, a plan and a payment method.");
-  // Premium belongs to one shop; account-level Premium is not sold.
-  const shop = await env.DB.prepare("SELECT id FROM shops WHERE id=? AND owner_account_id=? AND status='active'").bind(b.targetId, user.id).first();
-  if (!shop) return error("Shop not found.", 404);
-  const open = await env.DB.prepare("SELECT 1 AS x FROM premium_purchase_requests WHERE target_id=? AND status IN ('pending','under_review')").bind(b.targetId).first();
-  if (open) return error("This shop already has a Premium request awaiting review.", 409);
-  if (await setting(env, `premium_available_${b.duration}`) === "false") return error("That plan is currently unavailable.", 409);
-  const raw = await setting(env, `premium_price_${b.duration}`);
-  if (!/^\d+$/.test(raw) || Number(raw) < 1) return error("This plan is not configured yet.", 503);
-  const ref = makeRef("PREM-"), requestId = id("ppr_");
-  await env.DB.prepare(`INSERT INTO premium_purchase_requests(id,reference,buyer_account_id,target_type,target_id,duration_code,amount_minor,payment_method,transaction_reference,proof_note) VALUES(?,?,?,?,?,?,?,?,?,?)`)
-    .bind(requestId, ref, user.id, "shop", b.targetId, b.duration, Number(raw), method, txn, note).run();
-  await audit(env, user.id, "premium.purchase_request", "premium_request", requestId);
-  return json({ ok: true, reference: ref, status: "pending", amountMinor: Number(raw), currency: "PHP" }, 201);
+/** Retired: Premium is now bought through the secured checkout session (src/premiumCheckout.ts). Refusing here also means the old no-proof request path cannot be used to bypass it. */
+export async function createPremiumRequest(_request: Request, _env: Env, _user: AuthUser) {
+  return error("Premium purchases now use secure checkout. Open the Premium page and choose a plan to start.", 410);
 }
 
 /** Turns unused keys that passed their deadline into 'expired' and records each expiry. Safe to call repeatedly. */
