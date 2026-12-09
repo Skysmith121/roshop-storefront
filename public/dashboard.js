@@ -116,7 +116,7 @@ export async function orders(shop, _meta, _base, perms) {
   const may = s => !perms || (shop.status === "active" && (s === "refunded" ? perms.has("orders_refund") : perms.has("orders_update")));
   const set = (id, status, ask) => h("button", { class: "button sm" + (["cancelled", "rejected", "refunded"].includes(status) ? " danger" : ""), onclick: act(async () => { if (ask && !confirm(ask)) throw new Error("Cancelled."); await api(`/api/orders/${id}/status`, { method: "POST", body: { status } }); }, "Order updated.") }, label(status === "processing" ? "Confirm payment" : status));
   const buttons = o => ({ awaiting_payment: ["processing", "rejected", "cancelled"], pending: ["processing", "rejected", "cancelled"], payment_review: ["processing", "rejected", "cancelled"], processing: ["completed", "cancelled"], completed: ["refunded"] }[o.status] || []).filter(may).map(s => set(o.id, s, ["cancelled", "rejected", "refunded"].includes(s) ? `Mark this order as ${s}?` : null));
-  if (!list.length) return empty("No orders yet.");
+  if (!list.length) return empty("No orders yet.", "New orders from customers will show up here.");
   const want = new URLSearchParams(location.search).get("status");
   let cur = ORDER_FILTERS.some(f => f[0] === want) ? want : "all", q = "";
   const results = h("div", {});

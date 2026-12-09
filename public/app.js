@@ -14,6 +14,19 @@ const CATS = ASSIST_CATS;
 const show = (...nodes) => { app.replaceChildren(...nodesOnly(nodes)); };
 const nextParam = () => new URLSearchParams(location.search).get("next");
 const safeNext = p => (p && /^\/[^/\\]/.test(p) ? p : "/");
+/* Floating controls (Help, toasts) clear a sticky bottom bar. Its overlap with the bottom of the screen is published as --dock (see styles.css),
+   measured live: the bar is pinned to the screen bottom while scrolling and sits mid-screen once the page is short or scrolled to the end. */
+const syncDock = () => {
+  const c = document.querySelector(".cart:not([hidden])");
+  let d = 0;
+  if (c) { const r = c.getBoundingClientRect(), zone = 6 * parseFloat(getComputedStyle(document.documentElement).fontSize); if (r.bottom > innerHeight - zone && r.top < innerHeight) d = Math.round(innerHeight - r.top); }
+  document.documentElement.style.setProperty("--dock", d + "px");
+};
+let dockFrame = 0;
+const queueDock = () => { if (!dockFrame) dockFrame = requestAnimationFrame(() => { dockFrame = 0; syncDock(); }); };
+window.addEventListener("scroll", queueDock, { passive: true });
+window.addEventListener("resize", queueDock);
+const dockObserver = typeof ResizeObserver === "function" ? new ResizeObserver(syncDock) : null;
 
 /* ---------- nav ---------- */
 function renderNav() {
@@ -61,7 +74,7 @@ const routes = [
   [/^\/dashboard(?:\/([^/]+))?(?:\/([a-z]+))?$/, (a, b) => dashboardPage(show, a, b)], [/^\/owner(?:\/([a-z]+))?$/, a => ownerPage(show, a)], [/^\/staff(?:\/([^/]+))?(?:\/([a-z]+))?$/, (a, b) => staffPage(show, a, b)]
 ];
 state.render = async () => {
-  renderNav(); refreshUnread(); show(loading()); window.scrollTo(0, 0);
+  renderNav(); refreshUnread(); show(loading()); syncDock(); window.scrollTo(0, 0);
   const path = location.pathname.replace(/\/+$/, "") || "/";
   for (const [re, fn] of routes) {
     const m = re.exec(path); if (!m) continue;
@@ -90,7 +103,7 @@ async function home() {
       const r = await api("/api/marketplace/shops?" + p);
       status.replaceChildren();
       grid.append(...r.shops.map(shopCard));
-      if (!grid.children.length) status.replaceChildren(empty(q || category ? "No shops match yet. Try different words or the other offering." : "No shops are open yet. Check back soon."));
+      if (!grid.children.length) status.replaceChildren(q || category ? empty("No shops match yet.", "Try different words or the other offering.") : empty("No shops are open yet.", "Check back soon."));
       more.hidden = !r.hasMore;
     } catch (e) { status.replaceChildren(errorPanel(e, () => load(false))); }
   }
@@ -131,12 +144,14 @@ async function shopPage(uid) {
   let items = getItems();
   const persist = () => { const c = cart.get(); if (Object.keys(items).length) c[uid] = { shopId: r.shopId, name: s.name, items }; else delete c[uid]; cart.set(c); };
   const cartBar = h("div", { class: "cart", hidden: true }), checkout = h("div", { class: "stack" });
+  dockObserver?.observe(cartBar);
   const subtotal = () => Object.entries(items).reduce((a, [id, q]) => a + byId[id].priceMinor * q, 0), count = () => Object.values(items).reduce((a, q) => a + q, 0);
   const qtyEls = {};
   function drawCart() {
     cartBar.hidden = !count();
     cartBar.replaceChildren(h("div", {}, h("b", {}, `${count()} item${count() === 1 ? "" : "s"}`), " · ", money(subtotal())), h("button", { class: "button", onclick: review }, "Review order"));
     for (const [id, el] of Object.entries(qtyEls)) el.textContent = items[id] || 0;
+    syncDock();
   }
   const bump = (id, d) => { const n = Math.max(0, Math.min(100, (items[id] || 0) + d)); n ? items[id] = n : delete items[id]; persist(); drawCart(); };
   function review() {
@@ -150,14 +165,14 @@ async function shopPage(uid) {
     state.me && !r.isOwner && h("a", { class: "small muted", href: `/help?report=product:${p.id}` }, "Report this product"));
   const loy = r.loyalty;
   show(h("a", { href: "/" }, "← All shops"),
-    h("div", { class: "hdr" }, bannerEl(s), h("div", { class: "body" }, logoEl(s), h("h1", {}, s.name), h("div", { class: "row" }, offeringBadge(s.category), shopBadges(s), h("a", { class: "badge", href: `/profile/${s.uid}` }, "Profile " + s.uid), state.me && !r.isOwner && h("a", { class: "badge", href: `/help?report=shop:${s.uid}` }, "Report shop")), h("p", { class: "muted" }, s.description),
+    h("div", { class: "hdr" }, bannerEl(s), h("div", { class: "body" }, logoEl(s), h("h1", {}, s.name), h("div", { class: "row" }, offeringBadge(s.category), shopBadges(s), h("a", { class: "button sm ghost", href: `/profile/${s.uid}` }, "Profile " + s.uid), state.me && !r.isOwner && h("a", { class: "button sm ghost", href: `/help?report=shop:${s.uid}` }, "Report shop")), h("p", { class: "muted" }, s.description),
       h("p", { class: "meta" }, `${s.completedOrders} completed orders`), r.isOwner && h("a", { class: "button sm ghost", href: "/dashboard" }, "Manage this shop"))),
     !s.acceptingOrders && h("div", { class: "notice section" }, "This shop is not accepting orders right now."),
     r.discounts.length ? h("section", { class: "section" }, h("h2", {}, "Offers"), h("div", { class: "row" }, r.discounts.map(d => h("span", { class: "badge ok" }, `${d.label}: ${d.kind === "percent" ? d.amount + "% off" : money(d.amount) + " off"}${d.minPurchaseMinor ? ` (min ${money(d.minPurchaseMinor)})` : ""}`)))) : null,
     loy.enabled && loy.tiers.length ? h("section", { class: "section" }, h("h2", {}, "Loyalty rewards"), h("p", { class: "muted small" }, loy.mode === "orders" ? "Tiers are earned by completed orders." : loy.mode === "spending" ? "Tiers are earned by total spending on completed orders." : "Tiers need both enough completed orders and enough spending."),
       loy.mine && h("div", { class: "notice good" }, loy.mine.tier ? `Your tier: ${loy.mine.tier.name}${loy.mine.tier.benefitPercent ? ` (${loy.mine.tier.benefitPercent}% off)` : ""}` : "You have no tier yet.", loy.mine.next ? ` · Next: ${loy.mine.next.name}` : ""),
       h("div", { class: "stack" }, loy.tiers.map(t => { const d = h("span", { class: "dot", "aria-hidden": "true" }, ICON[t.icon] || "⭐"); d.style.background = t.color; return h("div", { class: "tier" }, d, h("div", {}, h("b", {}, t.name), h("div", { class: "muted small" }, [loy.mode !== "spending" ? `${t.thresholdOrders} orders` : null, loy.mode !== "orders" ? money(t.thresholdSpendMinor) + " spent" : null].filter(Boolean).join(" · "), t.benefitPercent ? ` · ${t.benefitPercent}% off` : ""))); }))) : null,
-    h("section", { class: "section" }, h("h2", {}, "Products"), r.products.length ? h("div", { class: "products" }, r.products.map(prod)) : empty("This shop has not listed any products yet.")),
+    h("section", { class: "section" }, h("h2", {}, "Products"), r.products.length ? h("div", { class: "products" }, r.products.map(prod)) : empty("This shop has not listed any products yet.", "Please check back later.")),
     checkout, cartBar);
   drawCart();
 }
@@ -283,13 +298,13 @@ async function ordersPage() {
       h("div", { class: "row" }, h("a", { class: "button sm ghost", href: "/help?order=" + o.reference }, "Get help"), h("a", { class: "button sm ghost", href: "/help?topic=payments" }, "Payment help")),
       ["awaiting_payment", "pending", "payment_review"].includes(o.status) && h("button", { class: "button sm danger", onclick: async () => { if (!confirm("Cancel this order?")) return; try { await api(`/api/orders/${o.id}/status`, { method: "POST", body: { status: "cancelled" } }); toast("Order cancelled."); state.render(); } catch (e) { toast(e.message, true); } } }, "Cancel order"));
   };
-  show(h("div", { class: "section stack" }, h("h1", {}, "My orders"), orders.length ? orders.map(item) : empty("You have not placed any orders yet.")));
+  show(h("div", { class: "section stack" }, h("h1", {}, "My orders"), orders.length ? orders.map(item) : empty("You have not placed any orders yet.", "Orders you place will show up here.")));
 }
 
 /* ---------- display settings: text size (Small / Default / Large / Extra Large) and theme, with reset ---------- */
 function mountA11y() {
   const slot = document.querySelector("#a11y"); if (!slot || !window.rsPrefs) return;
-  const SIZES = [["small", "Small"], ["default", "Default"], ["large", "Large"], ["xlarge", "Extra Large"]];
+  const SIZES = [["small", "Small"], ["default", "Default"], ["large", "Large"], ["xlarge", "Extra large"]];
   const THEMES = [["system", "Match device"], ["dark", "Dark"], ["light", "Light"], ["contrast", "High contrast"]];
   const live = h("p", { class: "muted small", role: "status", "aria-live": "polite" });
   const group = (legend, name, list, current, onPick) => h("fieldset", {}, h("legend", {}, legend),

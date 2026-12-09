@@ -50,7 +50,7 @@ export function toast(text, err = false) {
   box.append(t); setTimeout(() => t.remove(), 4500);
 }
 export const loading = () => h("div", { class: "loading" }, h("span", { class: "spinner" }), "Loading…");
-export const empty = text => h("div", { class: "empty" }, text);
+export const empty = (text, hint) => h("div", { class: "empty" }, h("p", { class: "empty-title" }, text), hint && h("p", { class: "empty-hint" }, hint));
 export function errorPanel(e, retry) {
   return h("div", { class: "notice err", role: "alert" }, h("p", {}, e.message || "Something went wrong."), retry && h("button", { class: "button ghost sm", onclick: retry }, "Try again"));
 }
