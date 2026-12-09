@@ -231,14 +231,15 @@ export async function uploadPaymentProof(request: Request, env: Env, user: AuthU
 }
 export async function listProofs(env: Env, user: AuthUser, orderId: string) {
   const o = await env.DB.prepare("SELECT o.customer_account_id,o.shop_id,s.owner_account_id FROM orders o JOIN shops s ON s.id=o.shop_id WHERE o.id=?").bind(orderId).first<any>();
-  if (!o || (o.customer_account_id !== user.id && o.owner_account_id !== user.id && !await hasPermission(env, user.id, o.shop_id, "orders_view"))) return error("Order not found.", 404);
+  if (!o || (o.customer_account_id !== user.id && o.owner_account_id !== user.id && user.role !== "platform_owner" && !await hasPermission(env, user.id, o.shop_id, "orders_view"))) return error("Order not found.", 404);
   const rows = await env.DB.prepare("SELECT id,mime_type,size_bytes,created_at FROM payment_proofs WHERE order_id=? AND deletion_status='active' ORDER BY created_at").bind(orderId).all();
   return json({ proofs: rows.results });
 }
 export async function viewPaymentProof(env: Env, user: AuthUser, proofId: string) {
   if (!env.PAYMENT_PROOFS) return error("Proof storage unavailable.", 503);
   const proof = await env.DB.prepare(`SELECT p.*,o.customer_account_id,o.shop_id,s.owner_account_id FROM payment_proofs p JOIN orders o ON o.id=p.order_id JOIN shops s ON s.id=o.shop_id WHERE p.id=?`).bind(proofId).first<any>();
-  if (!proof || (proof.customer_account_id !== user.id && proof.owner_account_id !== user.id && !await hasPermission(env, user.id, proof.shop_id, "orders_view")) || proof.deletion_status !== "active") return error("Proof not found.", 404);
+  // Allowed viewers: the submitting buyer, the shop owner, active staff holding orders_view, and the Platform Owner. Everyone else gets the same 404.
+  if (!proof || (proof.customer_account_id !== user.id && proof.owner_account_id !== user.id && user.role !== "platform_owner" && !await hasPermission(env, user.id, proof.shop_id, "orders_view")) || proof.deletion_status !== "active") return error("Proof not found.", 404);
   const obj = await env.PAYMENT_PROOFS.get(proof.object_key);
   if (!obj) return error("Proof not found.", 404);
   return new Response(obj.body, { headers: { "content-type": proof.mime_type, "cache-control": "private, no-store", "x-content-type-options": "nosniff", "content-disposition": "inline", "content-security-policy": "default-src 'none'; sandbox" } });
