@@ -87,7 +87,7 @@ export function shopCard(s) {
     h("h3", {}, h("a", { href: `/shop/${s.uid}` }, s.name)),
     h("div", { class: "row" }, offeringBadge(s.category), shopBadges(s)),
     h("p", {}, s.description),
-    h("p", { class: "meta" }, h("span", {}, `${n} completed order${n === 1 ? "" : "s"}`), h("span", {}, `${p} product${p === 1 ? "" : "s"}`)),
+    h("p", { class: "meta" }, h("span", {}, h("b", {}, n), ` completed order${n === 1 ? "" : "s"}`), h("span", {}, h("b", {}, p), ` product${p === 1 ? "" : "s"}`)),
     h("span", { class: "visit", "aria-hidden": "true" }, "View shop")));
 }
 

@@ -31,8 +31,9 @@ const dockObserver = typeof ResizeObserver === "function" ? new ResizeObserver(s
 /* ---------- nav ---------- */
 function renderNav() {
   const nav = document.querySelector("#nav"), me = state.me, path = location.pathname;
-  const link = (href, text) => h("a", { href, "aria-current": path === href || (href !== "/" && path.startsWith(href)) ? "page" : null }, text);
-  nav.replaceChildren(...nodesOnly([link("/", "Marketplace"),
+  // Each label sits in its own span so a long username can be shortened with an ellipsis instead of widening the bar.
+  const link = (href, text, title) => h("a", { href, title, "aria-current": path === href || (href !== "/" && path.startsWith(href)) ? "page" : null }, h("span", { class: "nav-label" }, text));
+  const items = nodesOnly([link("/", "Marketplace"),
     me && me.role !== "platform_owner" && link("/dashboard", me.role === "shop_owner" ? "My shops" : "Sell on StoreFront"),
     !me && link("/apply", "Sell on StoreFront"),
     me && !!(state.staff?.active || state.staff?.invited) && link("/staff", state.staff.invited ? `Staff (${state.staff.invited} new)` : "Staff"),
@@ -41,11 +42,19 @@ function renderNav() {
     link("/cart", cart.count() ? `Cart (${cart.count()})` : "Cart"),
     link("/help", "Help"),
     me?.role === "platform_owner" && link("/owner", "Owner panel"),
-    me ? link("/account", me.username) : link("/login", "Log in"),
-    !me && h("a", { href: "/register", class: "cta" }, "Sign up")]));
+    me ? link("/account", me.username, me.username) : link("/login", "Log in"),
+    !me && h("a", { href: "/register", class: "cta" }, h("span", { class: "nav-label" }, "Sign up"))]);
+  nav.replaceChildren(...items);
+  // How many links are showing decides how wide the header must be before they sit in one row (see .top-in[data-nav] in styles.css);
+  // below that width they stay in the Menu drawer.
+  nav.parentElement.dataset.nav = items.length <= 6 ? "s" : items.length === 7 ? "m" : "l";
   nav.classList.remove("open"); document.querySelector("#menu-btn").setAttribute("aria-expanded", "false");
 }
 document.querySelector("#menu-btn").addEventListener("click", e => { const open = document.querySelector("#nav").classList.toggle("open"); e.currentTarget.setAttribute("aria-expanded", String(open)); });
+/* The Menu drawer also closes on Escape and when the page behind it is tapped. */
+const closeMenu = (refocus = false) => { const nav = document.querySelector("#nav"), btn = document.querySelector("#menu-btn"); if (!nav.classList.contains("open")) return; nav.classList.remove("open"); btn.setAttribute("aria-expanded", "false"); if (refocus) btn.focus(); };
+document.addEventListener("keydown", e => { if (e.key === "Escape") closeMenu(true); });
+document.addEventListener("click", e => { if (!e.target.closest("#nav, #menu-btn")) closeMenu(); });
 document.addEventListener("click", e => {
   const a = e.target.closest("a"); if (!a || e.defaultPrevented || e.button || e.metaKey || e.ctrlKey || e.shiftKey || a.target) return;
   const u = new URL(a.href, location.href);
@@ -95,6 +104,8 @@ async function home() {
   const chips = h("div", { class: "chips", role: "group", "aria-label": "Offerings" });
   const stats = h("p", { class: "stats-line" });
   const heading = h("h2", { id: "shops-h", tabindex: "-1" }, "Shops");
+  const offerCards = []; // the two offering cards, so their pressed state follows the filter
+  const toShops = () => { heading.scrollIntoView(); heading.focus({ preventScroll: true }); };
   async function load(reset) {
     if (reset) { page = 1; grid.replaceChildren(); }
     status.replaceChildren(loading()); more.hidden = true;
@@ -107,28 +118,36 @@ async function home() {
       more.hidden = !r.hasMore;
     } catch (e) { status.replaceChildren(errorPanel(e, () => load(false))); }
   }
-  const drawChips = () => chips.replaceChildren(...["", ...CATS].map(c => h("button", { class: "chip", type: "button", "aria-pressed": String(category === c), onclick: () => { category = c; drawChips(); load(true); } }, c || "All offerings")));
+  const drawChips = () => {
+    chips.replaceChildren(...["", ...CATS].map(c => h("button", { class: "chip", type: "button", "aria-pressed": String(category === c), onclick: () => { category = c; drawChips(); load(true); } }, c || "All offerings")));
+    offerCards.forEach(b => b.setAttribute("aria-pressed", String(b.dataset.category === category)));
+  };
   drawChips(); more.onclick = () => { page++; load(false); };
   const search = h("form", { class: "search", role: "search", onsubmit: e => { e.preventDefault(); q = e.currentTarget.q.value.trim(); load(true); } },
     h("input", { name: "q", type: "search", placeholder: "Search shops", "aria-label": "Search shops", maxlength: "60", class: "grow" }),
     h("select", { "aria-label": "Sort shops", onchange: e => { sort = e.target.value; load(true); } }, h("option", { value: "popular" }, "Most completed orders"), h("option", { value: "new" }, "Newest")),
     h("button", { class: "button", type: "submit" }, "Search"));
-  const offer = (c, cls, text) => h("button", { class: "offer " + cls, type: "button", onclick: () => { category = c; drawChips(); load(true); heading.scrollIntoView(); heading.focus({ preventScroll: true }); } },
-    h("h2", {}, c), h("p", {}, text), h("span", { class: "go" }, "Browse shops"));
+  // Same filter and scroll as before. The card is a button, so its parts are spans (headings and paragraphs are not valid inside a button),
+  // and each card has its own call to action instead of repeating the hero's "Browse shops".
+  const offer = (c, cls, text, cta) => {
+    const b = h("button", { class: "offer " + cls, type: "button", "aria-pressed": "false", onclick: () => { category = c; drawChips(); load(true); toShops(); } },
+      h("span", { class: "offer-title" }, c), h("span", { class: "offer-text" }, text), h("span", { class: "go" }, cta));
+    b.dataset.category = c; offerCards.push(b); return b;
+  };
   const sell = !state.me || state.me.role !== "platform_owner";
   show(h("section", { class: "hero", "aria-labelledby": "hero-h" },
       h("div", { class: "hero-copy" }, h("h1", { id: "hero-h" }, "Find a shop for Robux via Plus or In-Game Gifting."),
         h("p", { class: "lead" }, "RoShop StoreFront lists independent shops, each with its own profile, prices and a visible record of completed orders."),
-        h("div", { class: "hero-actions" }, h("a", { class: "button lg", href: "#shops" }, "Browse shops"), sell && h("a", { class: "button ghost lg", href: "/apply" }, "Sell on StoreFront")), stats),
+        h("div", { class: "hero-actions" }, h("a", { class: "button lg", href: "#shops", onclick: e => { e.preventDefault(); toShops(); } }, "Browse all shops"), sell && h("a", { class: "button ghost lg", href: "/apply" }, "Sell on StoreFront")), stats),
       h("div", { class: "offers" },
-        offer(CATS[0], "robux", "Compare shops that sell Robux via Plus, each with its own prices and order history."),
-        offer(CATS[1], "gift", "Shops that send gifts to you inside the game. Check each listing before you order."))),
+        offer(CATS[0], "robux", "Compare shops that sell Robux via Plus, each with its own prices and order history.", "See Robux via Plus shops"),
+        offer(CATS[1], "gift", "Shops that send gifts to you inside the game. Check each listing before you order.", "See In-Game Gifting shops"))),
     h("section", { class: "section", id: "shops", "aria-labelledby": "shops-h" }, heading, h("div", { class: "filters" }, search, chips), grid, status, h("div", { class: "row" }, more)),
     h("section", { class: "section", "aria-labelledby": "how-h" }, h("h2", { id: "how-h" }, "How ordering works"),
-      h("ol", { class: "steps" },
+      h("div", { class: "steps-wrap" }, h("ol", { class: "steps" },
         h("li", {}, h("div", {}, h("b", {}, "Choose an offering"), h("span", {}, "Pick Robux via Plus or In-Game Gifting."))),
         h("li", {}, h("div", {}, h("b", {}, "Compare shops"), h("span", {}, "Check each shop’s profile, badges and completed orders, then add listings to your cart."))),
-        h("li", {}, h("div", {}, h("b", {}, "Order and pay"), h("span", {}, "Follow the shop’s payment instructions, then follow your order under My orders."))))),
+        h("li", {}, h("div", {}, h("b", {}, "Order and pay"), h("span", {}, "Follow the shop’s payment instructions, then follow your order under My orders.")))))),
     sell && h("section", { class: "band section", "aria-labelledby": "sell-h" }, h("div", {}, h("h2", { id: "sell-h" }, "Run a shop?"), h("p", {}, "Apply to sell Robux via Plus or In-Game Gifting. Every application is reviewed before a shop goes public.")),
       h("a", { class: "button", href: "/apply" }, "Apply to sell")));
   api("/api/marketplace/stats").then(s => { stats.textContent = `${s.shops} open shop${s.shops === 1 ? "" : "s"} · ${s.completedOrders} completed order${s.completedOrders === 1 ? "" : "s"}`; }).catch(() => {});

@@ -80,24 +80,29 @@ p{margin:0 0 .75rem}
 :focus-visible{outline:3px solid var(--focus);outline-offset:3px;box-shadow:0 0 0 6px var(--focus-gap);border-radius:var(--r-sm)}
 ::selection{background:var(--accent);color:var(--on-accent)}
 
-/* ---------- header ---------- */
-.top{position:sticky;top:0;z-index:30;background:var(--glass);backdrop-filter:blur(14px);border-bottom:1px solid var(--line-soft)}
-.top-in{container-type:inline-size;position:relative;max-width:var(--wrap);margin:0 auto;padding:.6rem var(--gutter);display:grid;grid-template-columns:1fr auto;grid-template-areas:"brand actions" "nav nav";align-items:center;column-gap:.75rem}
+/* ---------- header ----------
+   Phone and tablet: brand + Aa + Menu, with the links in a drawer under the bar. Wide: the links sit in one row beside the brand.
+   Container queries (not viewport media queries) make that switch, so it follows the Aa text size as well as the screen width.
+   app.js sets data-nav on .top-in from how many links are showing (s = up to 6, m = 7, l = 8+) so a busy signed-in bar waits for more room. */
+.top{position:sticky;top:0;z-index:30;background:var(--glass);backdrop-filter:blur(14px);border-bottom:1px solid var(--line-soft);container:topbar/inline-size}
+.top-in{container-type:inline-size;position:relative;max-width:var(--wrap);margin:0 auto;padding:.6rem var(--gutter);display:grid;grid-template-columns:minmax(0,1fr) auto;grid-template-areas:"brand actions" "nav nav";align-items:center;column-gap:.75rem}
 .brand{grid-area:brand;display:flex;align-items:center;gap:.7rem;color:var(--strong);text-decoration:none;min-height:2.75rem;justify-self:start;min-width:0;max-width:100%}
 .brand-logo{display:block;height:2.75rem;width:auto;max-width:min(11rem,48cqw);object-fit:contain}
 .brand-name{font-weight:700;font-size:1rem;letter-spacing:-.01em;padding-left:.7rem;border-left:1px solid var(--line)}
 .no-logo .brand-logo{display:none}.no-logo .brand-name{padding-left:0;border-left:0;font-size:1.15rem}
 .no-logo .brand-name::before{content:"RoShop ";font-weight:800}
-.top-actions{grid-area:actions;display:flex;gap:.5rem;align-items:center}
+.top-actions{grid-area:actions;display:flex;gap:.5rem;align-items:center;flex:none}
 /* narrow header at large Aa sizes: the wordmark next to the logo is dropped before anything can overflow (container width is in rem, so it tracks the Aa size) */
 @container (max-width:17.5rem){:root:not(.no-logo) .brand-name{display:none}}
-#nav{grid-area:nav;display:none;flex-direction:column;gap:.25rem;padding:.5rem 0 .75rem}
-#nav.open{display:flex}
-#nav a{color:var(--text);text-decoration:none;padding:.75rem .9rem;border-radius:var(--r-sm);min-height:2.75rem;display:flex;align-items:center;font-weight:550}
+/* Menu drawer: links in as many columns as fit, scrolling inside the drawer if the screen is short so nothing is ever cut off */
+#nav{grid-area:nav;display:none;grid-template-columns:repeat(auto-fit,minmax(9.5rem,1fr));gap:.25rem;padding:.5rem 0 .75rem;min-width:0;max-height:calc(100vh - 6rem);max-height:calc(100dvh - 6rem);overflow-y:auto;overscroll-behavior:contain}
+#nav.open{display:grid}
+#nav a{color:var(--text);text-decoration:none;padding:.7rem .85rem;border-radius:var(--r-sm);min-height:2.75rem;min-width:0;display:flex;align-items:center;font-weight:550}
 #nav a:hover{background:var(--surface)}
 #nav a[aria-current]{background:var(--surface-2);color:var(--strong);box-shadow:inset 0 -2px 0 var(--accent)}
-#nav a.cta{background:var(--accent);color:var(--on-accent);font-weight:750;justify-content:center}
+#nav a.cta{grid-column:1/-1;background:var(--accent);color:var(--on-accent);font-weight:750;justify-content:center}
 #nav a.cta:hover{background:var(--accent-strong)}
+.nav-label{min-width:0;overflow-wrap:anywhere}
 .icon-btn,.menu-btn,.a11y-btn{display:inline-flex;align-items:center;justify-content:center;gap:.4rem;min-width:2.75rem;min-height:2.75rem;padding:0 .8rem;background:var(--surface);border:1px solid var(--line);color:var(--strong);border-radius:var(--r-sm);font:inherit;font-weight:650;cursor:pointer}
 .icon-btn:hover,.menu-btn:hover,.a11y-btn:hover{background:var(--surface-2)}
 .a11y-btn[aria-expanded=true]{background:var(--surface-2);border-color:var(--accent)}
@@ -109,13 +114,34 @@ p{margin:0 0 .75rem}
 .a11y-panel label{display:flex;align-items:center;gap:.65rem;padding:.55rem .65rem;border:1px solid var(--line);border-radius:var(--r-sm);cursor:pointer;min-height:2.75rem}
 .a11y-panel label:has(input:checked){border-color:var(--accent);background:var(--surface-2)}
 .a11y-panel input[type=radio]{width:1.25rem;height:1.25rem;min-height:0;accent-color:var(--accent);margin:0}
-@media(min-width:56.25rem){
-  .a11y{position:relative}
-  .a11y-panel{right:0}
-  .top-in{grid-template-columns:auto 1fr auto;grid-template-areas:"brand nav actions";column-gap:1.25rem}
-  .menu-btn{display:none}
-  #nav,#nav.open{display:flex;flex-direction:row;flex-wrap:wrap;justify-content:flex-end;gap:.2rem;padding:0}
-  #nav a{padding:.5rem .75rem;font-size:var(--fs-label);min-height:2.5rem}
+/* One row of links beside the brand. Thresholds are in rem of the current Aa size and sit a few rem above what the busiest bar of each kind needs
+   (measured with 24-character usernames and double-digit counts). If an unusually wide font still overflows, the links wrap rather than overlap. */
+@container topbar (min-width:52rem){
+  .top-in[data-nav=s]{grid-template-columns:auto minmax(0,1fr) auto;grid-template-areas:"brand nav actions";column-gap:1rem}
+  .top-in[data-nav=s] .menu-btn{display:none}
+  .top-in[data-nav=s] #nav{display:flex;flex-wrap:wrap;justify-content:flex-end;gap:.1rem;padding:0;max-height:none;overflow:visible}
+  .top-in[data-nav=s] #nav a{flex:none;padding:.5rem .55rem;font-size:var(--fs-label);min-height:2.5rem;white-space:nowrap}
+  .top-in[data-nav=s] #nav a.cta{margin-left:.35rem}
+  .top-in[data-nav=s] .nav-label{overflow:hidden;text-overflow:ellipsis;max-width:9rem}
+  .top-in[data-nav=s] .a11y{position:relative}.top-in[data-nav=s] .a11y-panel{right:0}
+}
+@container topbar (min-width:68rem){
+  .top-in[data-nav=m]{grid-template-columns:auto minmax(0,1fr) auto;grid-template-areas:"brand nav actions";column-gap:1rem}
+  .top-in[data-nav=m] .menu-btn{display:none}
+  .top-in[data-nav=m] #nav{display:flex;flex-wrap:wrap;justify-content:flex-end;gap:.1rem;padding:0;max-height:none;overflow:visible}
+  .top-in[data-nav=m] #nav a{flex:none;padding:.5rem .55rem;font-size:var(--fs-label);min-height:2.5rem;white-space:nowrap}
+  .top-in[data-nav=m] #nav a.cta{margin-left:.35rem}
+  .top-in[data-nav=m] .nav-label{overflow:hidden;text-overflow:ellipsis;max-width:9rem}
+  .top-in[data-nav=m] .a11y{position:relative}.top-in[data-nav=m] .a11y-panel{right:0}
+}
+@container topbar (min-width:72rem){
+  .top-in[data-nav=l]{grid-template-columns:auto minmax(0,1fr) auto;grid-template-areas:"brand nav actions";column-gap:1rem}
+  .top-in[data-nav=l] .menu-btn{display:none}
+  .top-in[data-nav=l] #nav{display:flex;flex-wrap:wrap;justify-content:flex-end;gap:.1rem;padding:0;max-height:none;overflow:visible}
+  .top-in[data-nav=l] #nav a{flex:none;padding:.5rem .55rem;font-size:var(--fs-label);min-height:2.5rem;white-space:nowrap}
+  .top-in[data-nav=l] #nav a.cta{margin-left:.35rem}
+  .top-in[data-nav=l] .nav-label{overflow:hidden;text-overflow:ellipsis;max-width:9rem}
+  .top-in[data-nav=l] .a11y{position:relative}.top-in[data-nav=l] .a11y-panel{right:0}
 }
 
 /* ---------- buttons & forms ---------- */
@@ -170,39 +196,59 @@ input[type=file]{padding:.5rem}
 .badge.offer-gift{color:var(--gift);border-color:var(--gift-line);background:var(--gift-bg)}
 
 /* ---------- landing ---------- */
-.hero{display:grid;gap:1.75rem;padding:2.5rem 0 1.5rem}
+.hero{container-type:inline-size;display:grid;gap:clamp(1.75rem,1.4rem + 1.4vw,2.5rem);padding:2.5rem 0 1.5rem}
 .hero-copy{max-width:40rem}
 .hero-copy .lead{font-size:var(--fs-lead);color:var(--muted);max-width:36rem}
 .hero-actions{display:flex;gap:.75rem;flex-wrap:wrap;margin-top:1.25rem}
-.stats-line{color:var(--muted);font-size:var(--fs-label);margin-top:1rem;min-height:1.5em}
+.stats-line{color:var(--muted);font-size:var(--fs-label);margin:1.25rem 0 0;min-height:1.5em}
 .offers{display:grid;gap:1rem}
-.offer{position:relative;display:grid;gap:.5rem;text-align:left;padding:var(--pad);min-width:0;border-radius:var(--r-lg);border:1px solid var(--line);background:var(--surface);color:var(--text);font:inherit;cursor:pointer;box-shadow:var(--shadow);transition:border-color .15s,transform .15s}
+.offer{position:relative;display:grid;gap:.5rem;align-content:start;text-align:left;padding:var(--pad);min-width:0;border-radius:var(--r-lg);border:1px solid var(--line);background:var(--surface);color:var(--text);font:inherit;cursor:pointer;box-shadow:var(--shadow);transition:border-color .15s,transform .15s}
 .offer:hover{transform:translateY(-2px)}
-.offer h2{margin:0;font-size:clamp(1.2rem,1.1rem + .6vw,1.4rem)}
-.offer p{margin:0;color:var(--muted)}
-.offer .go{font-weight:700;margin-top:.35rem}
-.offer.robux{border-color:var(--robux-line);background:linear-gradient(160deg,var(--robux-bg),var(--surface) 70%)}.offer.robux .go,.offer.robux h2{color:var(--robux)}
-.offer.gift{border-color:var(--gift-line);background:linear-gradient(160deg,var(--gift-bg),var(--surface) 70%)}.offer.gift .go,.offer.gift h2{color:var(--gift)}
+/* parts are spans (valid inside a button); they are laid out as blocks by the grid above */
+.offer-title{font-size:clamp(1.2rem,1.1rem + .6vw,1.4rem);font-weight:750;line-height:1.15;letter-spacing:-.025em}
+.offer-text{color:var(--muted);line-height:1.5}
+.offer .go{display:inline-flex;align-items:center;gap:.4rem;font-weight:700;margin-top:.35rem;font-size:var(--fs-label)}
+.offer .go::after{content:"→";transition:transform .15s}
+.offer:hover .go::after{transform:translateX(.2rem)}
+.offer.robux{border-color:var(--robux-line);background:linear-gradient(160deg,var(--robux-bg),var(--surface) 70%)}.offer.robux .go,.offer.robux .offer-title{color:var(--robux)}
+.offer.gift{border-color:var(--gift-line);background:linear-gradient(160deg,var(--gift-bg),var(--surface) 70%)}.offer.gift .go,.offer.gift .offer-title{color:var(--gift)}
 .offer:hover.robux{border-color:var(--robux)}.offer:hover.gift{border-color:var(--gift)}
-@media(min-width:44rem){.offers{grid-template-columns:1fr 1fr}.hero{padding:3.5rem 0 2rem}}
+/* the card whose offering is currently filtered */
+.offer.robux[aria-pressed=true]{border-color:var(--robux);box-shadow:var(--shadow),0 0 0 1px var(--robux)}
+.offer.gift[aria-pressed=true]{border-color:var(--gift);box-shadow:var(--shadow),0 0 0 1px var(--gift)}
+@container (min-width:36rem){.offers{grid-template-columns:repeat(2,minmax(0,1fr))}}
+@media(min-width:44rem){.hero{padding:3.5rem 0 2rem}}
+#shops,#shops-h{scroll-margin-top:5.5rem} /* clears the sticky header when "Browse" scrolls to the list */
+/* How ordering works: one column on phones, three only when the section is wide enough for comfortable lines.
+   Measured on the section itself (container query), so large Aa sizes and narrow tablets fall back to the stacked layout. */
+.steps-wrap{container-type:inline-size}
 .steps{list-style:none;margin:0;padding:0;display:grid;gap:1rem;counter-reset:s}
-.steps li{counter-increment:s;display:grid;grid-template-columns:2.25rem 1fr;gap:.9rem;align-items:start}
+.steps li{counter-increment:s;display:grid;grid-template-columns:2.25rem minmax(0,1fr);gap:.9rem;align-items:start;align-content:start}
 .steps li::before{content:counter(s);display:grid;place-items:center;width:2.25rem;height:2.25rem;border-radius:50%;background:var(--surface-2);border:1px solid var(--line);font-weight:800;color:var(--accent-strong)}
 .steps b{display:block}.steps span{color:var(--muted)}
-@media(min-width:44rem){.steps{grid-template-columns:repeat(3,1fr);gap:1.5rem}}
+@container (min-width:44rem){.steps{grid-template-columns:repeat(3,minmax(0,1fr));gap:1.5rem}.steps li{grid-template-columns:minmax(0,1fr);gap:.65rem}}
 .band{display:grid;gap:1rem;align-items:center;padding:1.5rem;border-radius:var(--r-lg);border:1px solid var(--line);background:linear-gradient(120deg,var(--surface-2),var(--surface))}
 .band h2{margin:0}.band p{margin:0;color:var(--muted)}
 @media(min-width:44rem){.band{grid-template-columns:1fr auto;padding:1.75rem 2rem}}
 
 /* ---------- marketplace ---------- */
-.filters{display:grid;gap:.85rem;margin:.5rem 0 1.1rem}
-.search{display:flex;gap:.6rem;flex-wrap:wrap}
+.filters{container-type:inline-size;display:grid;gap:.85rem;margin:.5rem 0 1.1rem}
+/* Search row: phone = search field on its own line, then sort + Search button side by side; wider = all three on one line.
+   Measured on the filter area (container query) so it follows the Aa size too. */
+.search{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:.6rem}
+.search input[type=search],.search select{min-width:0}
+.search input[type=search]{grid-column:1/-1}
+@container (min-width:38rem){.search{grid-template-columns:minmax(0,1fr) minmax(12rem,15rem) auto}.search input[type=search]{grid-column:auto}}
+@container (max-width:19rem){.search{grid-template-columns:minmax(0,1fr)}}
 .chips{display:flex;gap:.5rem;overflow-x:auto;padding:.15rem .15rem .5rem;scrollbar-width:thin}
+/* offering pills wrap onto a second line instead of scrolling out of view */
+.filters .chips{flex-wrap:wrap;overflow:visible;padding:0}
+.filters .chip{font-size:var(--fs-label)}
 .chip{flex:none;border:1px solid var(--line);background:var(--surface);color:var(--text);border-radius:var(--pill);padding:.5rem 1rem;min-height:2.75rem;font:inherit;font-weight:600;cursor:pointer}
 .chip:hover{border-color:var(--accent)}
 .chip[aria-pressed=true]{background:var(--accent);border-color:var(--accent);color:var(--on-accent);font-weight:750}
-.shops{display:grid;gap:1rem}
-@media(min-width:40rem){.shops{grid-template-columns:repeat(2,1fr)}}@media(min-width:62rem){.shops{grid-template-columns:repeat(3,1fr)}}
+/* as many cards per row as fit at 17rem+ (rem = Aa size), so cards never get squeezed at large text sizes */
+.shops{display:grid;gap:1rem;grid-template-columns:repeat(auto-fill,minmax(min(100%,17rem),1fr))}
 .card{position:relative;display:flex;flex-direction:column;background:var(--surface);border:1px solid var(--line);border-radius:var(--r-lg);overflow:hidden;box-shadow:var(--shadow);transition:border-color .15s,transform .15s}
 .card:hover,.card:focus-within{border-color:var(--accent);transform:translateY(-2px)}
 .card .banner,.hdr .banner{height:clamp(4.5rem,3.6rem + 3.5vw,5.75rem);background:radial-gradient(120% 150% at 88% -25%,color-mix(in srgb,var(--accent) 60%,transparent),transparent 62%),linear-gradient(135deg,color-mix(in srgb,var(--accent) 42%,var(--surface-2)),var(--banner-end));box-shadow:inset 0 -1px 0 var(--line-soft);background-size:cover;background-position:center}
@@ -218,6 +264,20 @@ input[type=file]{padding:.5rem}
 /* .card p turns every card paragraph into a line-clamped -webkit-box, which ignores flex gap and ran the counters together ("0 completed orders0 products"). Counters opt back into flex. */
 .card p.meta{display:flex;overflow:visible;-webkit-line-clamp:unset;font-size:var(--fs-meta)}
 .card .visit{margin-top:.35rem;font-weight:700;color:var(--accent-strong);font-size:var(--fs-label)}
+/* Landing shop cards. Placeholder art (no uploaded banner) gets a dotted pattern and a soft fade into the card so it reads as designed;
+   uploaded banners are left exactly as they were. The avatar gets a thicker card-coloured ring and an accent hairline. */
+.shops .card .banner{position:relative;overflow:hidden}
+.shops .card .banner:not([style*="url("])::before{content:"";position:absolute;inset:0;background-image:radial-gradient(circle at 1px 1px,color-mix(in srgb,var(--text) 26%,transparent) 1.1px,transparent 1.6px);background-size:14px 14px;-webkit-mask-image:linear-gradient(to bottom,#000 10%,transparent 95%);mask-image:linear-gradient(to bottom,#000 10%,transparent 95%)}
+.shops .card .banner::after{content:"";position:absolute;inset:auto 0 0;height:55%;background:linear-gradient(to bottom,transparent,color-mix(in srgb,var(--surface) 60%,transparent))}
+.shops .card .logo{border-width:4px;box-shadow:0 0 0 1px color-mix(in srgb,var(--accent) 55%,var(--line-soft)),0 10px 18px -10px #000a;position:relative;z-index:1}
+.shops .card .body{display:flex;flex-direction:column;gap:.5rem}
+.shops .card h3{overflow-wrap:anywhere}
+/* completed orders | products: a ruled footer with a divider between the two counts */
+.shops .card p.meta{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:0;margin-top:auto;padding-top:.7rem;border-top:1px solid var(--line-soft)}
+.shops .card p.meta span{min-width:0}
+.shops .card p.meta span+span{padding-left:.9rem;border-left:1px solid var(--line-soft)}
+.shops .card p.meta b{color:var(--strong);font-weight:750;font-size:var(--fs-label)}
+.shops .card .visit{margin-top:.15rem}.shops .card .visit::after{content:" →"}
 .hdr{background:var(--surface);border:1px solid var(--line);border-radius:var(--r-lg);overflow:hidden;margin-top:1rem;box-shadow:var(--shadow)}
 .hdr .banner{height:clamp(6rem,4.4rem + 7vw,9rem)}.hdr .body{padding:0 var(--pad) var(--pad);display:grid;gap:.6rem;min-width:0}.hdr .logo{--logo:clamp(4rem,3.4rem + 2vw,5rem)}
 .hdr .meta{margin-top:.1rem}
@@ -268,20 +328,24 @@ fieldset.field{border:0;padding:0;margin:0}fieldset.field legend{font-weight:600
 .assistant-head .icon-btn{touch-action:manipulation;-webkit-tap-highlight-color:transparent;flex:none}
 @media(min-width:40rem){.assistant-panel{right:1rem;bottom:1rem;width:25rem;border-radius:var(--r-lg)}#toast{bottom:calc(1rem + var(--dock) + env(safe-area-inset-bottom,0px))}}
 .assistant .chat{max-height:42vh}.assistant .chips{flex-wrap:wrap;overflow:visible}
-/* keep the floating launcher from covering the end of the page / footer */
-body{padding-bottom:calc(4.5rem + var(--dock))}
+/* The floating Help button is 3rem tall and sits 1rem + the phone's bottom inset above the screen edge. The footer carries that clearance as its own
+   bottom padding (same background all the way down), so at the end of any page the launcher rests below the footer links, never on them. */
+:root{--launcher-clear:calc(5rem + var(--dock) + env(safe-area-inset-bottom,0px))}
+main:focus-visible{outline:none;box-shadow:none} /* main is only a script focus target after navigation; it should not draw a ring across the page */
 
 /* ---------- footer ---------- */
-.site-footer{border-top:1px solid var(--line-soft);background:var(--bg-raise);margin-top:2rem}
+.site-footer{container-type:inline-size;border-top:1px solid var(--line-soft);background:var(--bg-raise);margin-top:2rem;padding-bottom:var(--launcher-clear)}
 .foot-in{max-width:var(--wrap);margin:0 auto;padding:2rem var(--gutter) 1.5rem;display:grid;gap:1.5rem;grid-template-columns:minmax(0,1fr)}
 .foot-brand{max-width:26rem;color:var(--muted)}
 .foot-brand p{margin:0}
-.foot-nav{display:flex;flex-wrap:wrap;gap:.25rem 1.25rem;align-content:start}
+/* phone: links in a tidy grid (2 across at default text, 1 across at the largest sizes); wide: one wrapping row at the right */
+.foot-nav{display:grid;grid-template-columns:repeat(auto-fill,minmax(9rem,1fr));gap:.1rem 1.25rem;align-content:start}
 .foot-nav a{color:var(--text);text-decoration:none;min-height:2.75rem;display:inline-flex;align-items:center;font-weight:550}
 .foot-nav a:hover{text-decoration:underline}
 .foot-bottom{display:flex;flex-direction:column;gap:.35rem;padding-top:1rem;border-top:1px solid var(--line-soft);color:var(--muted);font-size:var(--fs-meta)}
 .foot-bottom p{margin:0}.foot-copy{color:var(--text);font-weight:550}
-@media(min-width:44rem){.foot-in{grid-template-columns:minmax(0,1fr) auto;column-gap:2rem;align-items:start}.foot-bottom{grid-column:1/-1;flex-direction:row;justify-content:space-between;align-items:center;gap:1rem}}
+@container (min-width:36rem){.foot-nav{display:flex;flex-wrap:wrap;gap:.25rem 1.5rem}}
+@container (min-width:54rem){.foot-in{grid-template-columns:minmax(0,1fr) auto;column-gap:2rem;align-items:start}.foot-nav{display:flex;flex-wrap:wrap;justify-content:flex-end;gap:.25rem 1.25rem}.foot-bottom{grid-column:1/-1;flex-direction:row;justify-content:space-between;align-items:center;gap:1rem}}
 
 /* ---------- motion ---------- */
 @media(prefers-reduced-motion:reduce){
