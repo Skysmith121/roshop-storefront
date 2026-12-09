@@ -13,6 +13,7 @@ import * as Support from "./support";
 import * as Staff from "./staff";
 import * as Promos from "./promos";
 import * as Announcement from "./announcement";
+import * as PaymentQr from "./paymentQr";
 import { processProofDeletions, housekeeping, processObjectCleanup } from "./retention";
 
 async function route(request: Request, env: Env): Promise<Response> {
@@ -91,6 +92,11 @@ async function authed(request: Request, env: Env, user: AuthUser, method: string
     if (is("DELETE", "shops", b, "loyalty", "tiers", null)) return Loyalty.deleteTier(env, user, b, e);
     if (is("PUT", "shops", b, "profile")) return Shops.updateProfile(request, env, user, b);
     if (is("PUT", "shops", b, "settings")) return Shops.updateSettings(request, env, user, b);
+    /* optional payment QR image (separate from settings so saving text instructions never writes to R2) */
+    if (is("GET", "shops", b, "payment-qr", "info")) return PaymentQr.ownerInfo(env, user, b);
+    if (is("GET", "shops", b, "payment-qr")) return PaymentQr.ownerImage(request, env, user, b);
+    if (is("POST", "shops", b, "payment-qr")) return PaymentQr.uploadQr(request, env, user, b);
+    if (is("DELETE", "shops", b, "payment-qr")) return PaymentQr.deleteQr(env, user, b);
     if (is("POST", "shops", b, "media", null)) return Shops.uploadMedia(request, env, user, b, d);
     if (is("DELETE", "shops", b, "media", null)) return Shops.deleteMedia(env, user, b, d);
   }
@@ -105,6 +111,7 @@ async function authed(request: Request, env: Env, user: AuthUser, method: string
   if (is("POST", "orders", "preview")) return Orders.previewOrder(request, env, user);
   if (is("POST", "orders")) return Orders.createOrder(request, env, user);
   if (is("GET", "orders", null, "items")) return Orders.orderItems(env, user, b);
+  if (is("GET", "orders", null, "payment-qr")) return PaymentQr.orderQr(request, env, user, b);
   if (is("POST", "orders", null, "status")) return Orders.updateOrderStatus(request, env, user, b);
   if (is("POST", "payment-proofs")) return Orders.uploadPaymentProof(request, env, user);
   if (is("GET", "payment-proofs", null)) return Orders.viewPaymentProof(env, user, b);

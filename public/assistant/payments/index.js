@@ -1,3 +1,5 @@
+import { qrPanel } from "../../qr.js";
+
 export default {
   id: "payments", label: "Payments",
   keywords: ["payment", "pay", "paid", "proof", "receipt", "gcash", "instructions", "screenshot"],
@@ -10,6 +12,7 @@ export default {
     let o = arg && due.find(x => x.reference === arg);
     if (!o) { const id = await ctx.pick("Which order?", due.slice(0, 6).map(x => ({ label: `${x.reference} · ${x.shop_name}`, value: x.id }))); o = due.find(x => x.id === id); }
     ctx.say(`How to pay ${o.shop_name}:\n${o.payment_instructions || "This shop hasn't added instructions yet. Contact the shop using details on its profile."}`);
+    if (o.payment_qr) ctx.say(qrPanel({ orderId: o.id, qr: o.payment_qr, shopName: o.shop_name }));
     if (o.proof_required && proofsEnabled) ctx.say("This shop requires payment proof. Upload it on the My orders page (JPEG, PNG, WebP or PDF, up to 3 MB).");
     else ctx.say("Proof upload isn't required for this order. Keep your receipt in case the shop asks for it.");
     ctx.link("Go to my orders", "/orders");

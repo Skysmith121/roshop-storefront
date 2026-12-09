@@ -1,5 +1,6 @@
 import { state, api, h, money, pesosToMinor, date, label, ICON, toast, loading, empty, errorPanel, go, verifiedBadge, premiumBadge, statusBadge, form, say, copyText } from "./core.js";
 import { shopPromos, staffManager } from "./shoptools.js";
+import { ownerQrPanel } from "./qr.js";
 
 const act = (fn, ok) => async () => { try { await fn(); if (ok) toast(ok); state.render(); } catch (e) { toast(e.message, true); } };
 const dtLocal = s => (s ? s.slice(0, 16).replace(" ", "T") : "");
@@ -211,9 +212,9 @@ async function discounts(shop) {
 }
 
 async function settings(shop, meta) {
-  return form([{ name: "acceptingOrders", label: "Accept new orders", type: "checkbox", value: !!shop.accepting_orders },
+  return h("div", { class: "stack" }, form([{ name: "acceptingOrders", label: "Accept new orders", type: "checkbox", value: !!shop.accepting_orders },
     { name: "proofRequired", label: meta.r2 ? "Require customers to submit payment proof" : "Require payment proof (unavailable until the platform enables file storage)", type: "checkbox", value: !!shop.proof_required && meta.r2, ...(meta.r2 ? {} : { attrs: { disabled: true } }) }, { name: "paymentInstructions", label: "Payment instructions shown to customers after ordering", type: "textarea", value: shop.payment_instructions, hint: "For example: GCash 09XX XXX XXXX, name, and what to put in the message. Never include passwords.", attrs: { maxlength: "600" } }], "Save settings",
-    async d => { await api(`/api/shops/${shop.id}/settings`, { method: "PUT", body: { acceptingOrders: d.acceptingOrders, proofRequired: !!d.proofRequired && meta.r2, paymentInstructions: d.paymentInstructions } }); toast("Settings saved."); state.render(); });
+    async d => { await api(`/api/shops/${shop.id}/settings`, { method: "PUT", body: { acceptingOrders: d.acceptingOrders, proofRequired: !!d.proofRequired && meta.r2, paymentInstructions: d.paymentInstructions } }); toast("Settings saved."); state.render(); }), ownerQrPanel(shop));
 }
 
 async function upgrade(shop) {

@@ -4,6 +4,7 @@ import { proofType } from "./images";
 import { computeQuote, recomputeLoyalty } from "./loyalty";
 import { shopAccess, hasPermission, isStaffOf } from "./staff";
 import * as Promos from "./promos";
+import { qrInfo, qrInfoByShopUid, type QrInfo } from "./paymentQr";
 
 /** Applies an optional promo code AFTER the existing shop discount and loyalty benefit (neither is recalculated). Returns the adjusted quote plus the promo outcome. */
 async function withPromo<Q extends { subtotal: number; discount: number; total: number; breakdown: { type: string; label: string; amountMinor: number }[] }>(env: Env, shopId: string, customerId: string, q: Q, rawCode: unknown): Promise<{ q: Q; promo: Promos.PromoResult | null }> {
@@ -43,8 +44,8 @@ export async function previewOrder(request: Request, env: Env, user: AuthUser) {
 }
 
 const KEY = /^[A-Za-z0-9_-]{8,80}$/;
-function orderOut(o: any, paymentInstructions: string, replayed = false) {
-  return { ok: true, replayed, orderId: o.id, reference: o.reference, subtotalMinor: o.subtotal_minor, discountMinor: o.discount_minor, totalMinor: o.total_minor, breakdown: JSON.parse(o.discount_breakdown || "[]"), currency: "PHP", status: o.status, paymentInstructions };
+function orderOut(o: any, paymentInstructions: string, replayed = false, paymentQr: QrInfo | null = null) {
+  return { ok: true, replayed, orderId: o.id, reference: o.reference, subtotalMinor: o.subtotal_minor, discountMinor: o.discount_minor, totalMinor: o.total_minor, breakdown: JSON.parse(o.discount_breakdown || "[]"), currency: "PHP", status: o.status, paymentInstructions, paymentQr };
 }
 
 /**
@@ -60,7 +61,7 @@ export async function createOrder(request: Request, env: Env, user: AuthUser) {
   const group = typeof b.checkoutGroup === "string" && KEY.test(b.checkoutGroup) ? b.checkoutGroup : null;
   if (!key) return error("Missing checkout key. Please refresh and try again.");
   const prior = await env.DB.prepare("SELECT * FROM orders WHERE customer_account_id=? AND idempotency_key=?").bind(user.id, key).first<any>();
-  if (prior) return prior.shop_id === shop.id ? json(orderOut(prior, shop.payment_instructions, true)) : error("This checkout key was already used.", 409);
+  if (prior) return prior.shop_id === shop.id ? json(orderOut(prior, shop.payment_instructions, true, await qrInfo(env, shop.id))) : error("This checkout key was already used.", 409);
   if (!shop.accepting_orders) return error("This shop is not accepting orders right now.", 409);
   if (shop.owner_account_id === user.id) return error("You cannot place orders in your own shop.", 403);
   if (await isStaffOf(env, user.id, shop.id)) return error("You cannot place orders in a shop you work for.", 403);
@@ -107,18 +108,20 @@ export async function createOrder(request: Request, env: Env, user: AuthUser) {
     if (reserved.length) await release();
     if (promo?.ok) await Promos.releaseRedemption(env, orderId);
     const raced = await env.DB.prepare("SELECT * FROM orders WHERE customer_account_id=? AND idempotency_key=?").bind(user.id, key).first<any>();
-    if (raced) return json(orderOut(raced, shop.payment_instructions, true));
+    if (raced) return json(orderOut(raced, shop.payment_instructions, true, await qrInfo(env, shop.id)));
     return error("Could not place the order. Please try again.", 500);
   }
   await audit(env, user.id, "order.create", "order", orderId, "success", { reference: ref });
   const created = await env.DB.prepare("SELECT * FROM orders WHERE id=?").bind(orderId).first<any>();
-  return json(orderOut(created, shop.payment_instructions), 201);
+  return json(orderOut(created, shop.payment_instructions, false, await qrInfo(env, shop.id)), 201);
 }
 
 const ORDER_COLS = "o.id,o.reference,o.status,o.payment_status,o.subtotal_minor,o.discount_minor,o.total_minor,o.currency,o.discount_breakdown,o.created_at,o.completed_at";
 export async function myOrders(env: Env, user: AuthUser) {
   const rows = await env.DB.prepare(`SELECT ${ORDER_COLS},s.name AS shop_name,s.uid AS shop_uid,s.payment_instructions,s.proof_required FROM orders o JOIN shops s ON s.id=o.shop_id WHERE o.customer_account_id=? ORDER BY o.created_at DESC LIMIT 100`).bind(user.id).all();
-  return json({ orders: rows.results, proofsEnabled: !!await activeBucket(env, "proofs") });
+  // Orders still waiting for payment carry the shop's optional QR info (version + type only; the image is fetched only when the customer opens it).
+  const list = rows.results as any[], qr = await qrInfoByShopUid(env, [...new Set(list.filter(o => ["pending", "awaiting_payment", "payment_review"].includes(o.status)).map(o => o.shop_uid as string))]);
+  return json({ orders: list.map(o => ({ ...o, payment_qr: qr[o.shop_uid] ?? null })), proofsEnabled: !!await activeBucket(env, "proofs") });
 }
 export async function shopOrders(env: Env, user: AuthUser, shopId: string) {
   if (!await shopAccess(env, user, shopId, "orders_view")) return error("Shop not found.", 404);

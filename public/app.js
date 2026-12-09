@@ -4,6 +4,7 @@ import { staffPage } from "./staff.js";
 import { startAnnouncements } from "./announcement.js";
 import { notificationsPage } from "./notifications.js";
 import { cart, mountCheckout, buildGroup, cartPage } from "./checkout.js";
+import { qrPanel, clearPayUi, prunePayUi } from "./qr.js";
 import { mountWidget, helpPage } from "./assistant/core/index.js";
 import { STEPS, CATS as ASSIST_CATS, validateAnswer } from "./assistant/applications/steps.js";
 
@@ -398,13 +399,15 @@ async function applyPage(ref) {
 async function ordersPage() {
   if (!state.me) return needLogin();
   const { orders, proofsEnabled } = await api("/api/orders/mine");
+  prunePayUi(orders.filter(o => ["awaiting_payment", "pending", "payment_review"].includes(o.status)).map(o => o.id));   // forget a saved QR view whose order is no longer waiting for payment
   const item = o => {
     const det = h("div", { class: "stack" });
     return h("article", { class: "item" }, h("div", { class: "row between" }, h("b", {}, o.reference), statusBadge(o.status)), h("div", { class: "muted small" }, `${o.shop_name} · ${date(o.created_at)}`),
       h("div", { class: "row between" }, h("span", {}, "Total"), h("b", {}, money(o.total_minor))), o.discount_minor ? h("div", { class: "muted small" }, `Includes ${money(o.discount_minor)} in savings`) : null,
       ["awaiting_payment", "pending", "payment_review"].includes(o.status) && h("div", { class: "notice small" }, h("b", {}, "How to pay: "), o.payment_instructions || "Contact the shop for payment instructions."),
+      ["awaiting_payment", "pending", "payment_review"].includes(o.status) && o.payment_qr && qrPanel({ orderId: o.id, qr: o.payment_qr, shopName: o.shop_name }),
       h("details", { ontoggle: async e => { if (!e.target.open || det.children.length) return; det.append(loading()); try { const r = await api(`/api/orders/${o.id}/items`); det.replaceChildren(...r.items.map(x => h("div", { class: "row between small" }, h("span", {}, `${x.quantity} × ${x.name}`), h("span", {}, money(x.line_total_minor))))); } catch (err) { det.replaceChildren(errorPanel(err)); } } }, h("summary", {}, "Items"), det),
-      proofsEnabled && ["awaiting_payment", "payment_review"].includes(o.status) && h("div", { class: "item" }, h("b", {}, o.proof_required ? "Payment proof required" : "Payment proof (optional)"), h("input", { type: "file", accept: "image/jpeg,image/png,image/webp,application/pdf", "aria-label": "Upload payment proof for " + o.reference, onchange: async e => { const f = e.target.files[0]; if (!f) return; const fd = new FormData(); fd.append("orderId", o.id); fd.append("file", f); try { await api("/api/payment-proofs", { method: "POST", form: fd }); toast("Proof submitted. The shop will review it."); state.render(); } catch (err) { toast(err.message, true); e.target.value = ""; } } }), h("small", { class: "muted" }, "JPEG, PNG, WebP or PDF, up to 3 MB. Private; deleted when the order completes.")),
+      proofsEnabled && ["awaiting_payment", "payment_review"].includes(o.status) && h("div", { class: "item" }, h("b", {}, o.proof_required ? "Payment proof required" : "Payment proof (optional)"), h("input", { type: "file", accept: "image/jpeg,image/png,image/webp,application/pdf", "aria-label": "Upload payment proof for " + o.reference, onchange: async e => { const f = e.target.files[0]; if (!f) return; const fd = new FormData(); fd.append("orderId", o.id); fd.append("file", f); try { await api("/api/payment-proofs", { method: "POST", form: fd }); clearPayUi(); toast("Proof submitted. The shop will review it."); state.render(); } catch (err) { toast(err.message, true); e.target.value = ""; } } }), h("small", { class: "muted" }, "JPEG, PNG, WebP or PDF, up to 3 MB. Private; deleted when the order completes.")),
       h("div", { class: "row" }, h("a", { class: "button sm ghost", href: "/help?order=" + o.reference }, "Get help"), h("a", { class: "button sm ghost", href: "/help?topic=payments" }, "Payment help")),
       ["awaiting_payment", "pending", "payment_review"].includes(o.status) && h("button", { class: "button sm danger", onclick: async () => { if (!confirm("Cancel this order?")) return; try { await api(`/api/orders/${o.id}/status`, { method: "POST", body: { status: "cancelled" } }); toast("Order cancelled."); state.render(); } catch (e) { toast(e.message, true); } } }, "Cancel order"));
   };
