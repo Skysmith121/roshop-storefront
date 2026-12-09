@@ -351,7 +351,12 @@ main:focus-visible{outline:none;box-shadow:none} /* main is only a script focus 
 .foot-col a:hover{text-decoration:underline}
 .foot-bottom{display:flex;flex-direction:column;gap:.35rem;padding-top:1rem;border-top:1px solid var(--line-soft);color:var(--muted);font-size:var(--fs-meta)}
 .foot-bottom p{margin:0}.foot-copy{color:var(--text);font-weight:550}
-@container (min-width:54rem){.foot-in{grid-template-columns:minmax(0,1fr) minmax(0,1.4fr);column-gap:3rem;align-items:start}.foot-bottom{grid-column:1/-1;flex-direction:row;justify-content:space-between;align-items:center;gap:1rem}}
+/* footer navigation (Documentation, Terms of Use, Privacy Policy): wraps onto new lines instead of overlapping; not rendered until those pages exist */
+.foot-nav{display:flex;flex-wrap:wrap;gap:.25rem 1.25rem;align-items:center;min-width:0}
+.foot-nav a{color:var(--text);text-decoration:none;min-height:2.75rem;display:inline-flex;align-items:center;font-weight:550;min-width:0;overflow-wrap:anywhere}
+.foot-nav a:hover{text-decoration:underline}
+.foot-bottom p{overflow-wrap:anywhere}
+@container (min-width:54rem){.foot-in:has(.foot-nav){grid-template-columns:minmax(0,1fr) minmax(0,1.4fr);column-gap:3rem;align-items:start}.foot-nav{justify-content:flex-end}.foot-bottom{grid-column:1/-1;flex-direction:row;justify-content:space-between;align-items:center;gap:1rem}}
 
 /* ---------- motion ---------- */
 @media(prefers-reduced-motion:reduce){
