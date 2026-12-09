@@ -22,7 +22,7 @@ function renderNav() {
   nav.replaceChildren(...nodesOnly([link("/", "Marketplace"),
     me && me.role !== "platform_owner" && link("/dashboard", me.role === "shop_owner" ? "My shops" : "Sell on StoreFront"),
     !me && link("/apply", "Sell on StoreFront"),
-    me && (state.staff?.active || state.staff?.invited) && link("/staff", state.staff.invited ? `Staff (${state.staff.invited} new)` : "Staff"),
+    me && !!(state.staff?.active || state.staff?.invited) && link("/staff", state.staff.invited ? `Staff (${state.staff.invited} new)` : "Staff"),
     me && link("/orders", "My orders"),
     me && link("/notifications", state.unread ? `Notifications (${state.unread})` : "Notifications"),
     link("/cart", cart.count() ? `Cart (${cart.count()})` : "Cart"),
