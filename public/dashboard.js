@@ -511,7 +511,7 @@ async function oPromos() {
   ];
   const body = (d, f) => ({ ...(d.code ? { code: d.code } : {}), label: d.label, kind: d.kind, amount: d.kind === "percent" ? Math.round(Number(d.amount)) : pesosToMinor(d.amount), minPurchaseMinor: d.minPurchase ? pesosToMinor(d.minPurchase) : 0,
     ...(d.startsAt ? { startsAt: d.startsAt } : {}), expiresAt: d.expiresAt, maxRedemptions: d.maxRedemptions === "" ? null : Number(d.maxRedemptions), perCustomerLimit: Number(d.perCustomerLimit) || 1, allShops: !!d.allShops, ...(d.allShops ? {} : { shopIds: chosen(f) }) });
-  const withPicker = (c, submit, text) => { const f = form(fields(c), text, async (d, m, fm) => submit(body(d, fm))); f.insertBefore(picker(c?.shopIds || []), f.querySelector(".hp")); return f; };
+  const withPicker = (c, submit, text) => { const f = form(fields(c ?? {}), text, async (d, m, fm) => submit(body(d, fm))); f.insertBefore(picker(c?.shopIds || []), f.querySelector(".hp")); return f; };
   const TONE = { live: ["ok", "Live"], scheduled: ["warn", "Starts later"], exhausted: ["warn", "Fully redeemed"], expired: ["bad", "Expired"], disabled: ["", "Deactivated"] };
   const row = c => { const [tone, text] = TONE[c.state] || ["", label(c.state)]; return h("article", { class: "item" },
     h("div", { class: "row between" }, h("b", { class: "promo-code" }, c.code), h("span", { class: "badge " + tone }, text)),
