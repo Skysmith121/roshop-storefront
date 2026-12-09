@@ -47,6 +47,7 @@ export function mountWidget() {
 }
 export async function helpPage(show) {
   const a = newAssistant();
-  show(h("div", { class: "section stack narrow" }, h("h1", {}, "Help & assistant"), h("p", { class: "muted" }, "Ask a question or pick a topic. Everything here is rule-based and runs on this site only."), h("div", { class: "panel" }, a.root)));
+  show(h("div", { class: "section stack narrow" }, h("h1", {}, "Help & assistant"), h("p", { class: "muted" }, "Ask a question or pick a topic. Everything here is rule-based and runs on this site only."), h("div", { class: "panel" }, a.root),
+    h("p", { class: "muted small help-docs" }, "Read more: ", h("a", { href: "/docs" }, "Documentation"), " · ", h("a", { href: "/terms" }, "Terms of Use"), " · ", h("a", { href: "/privacy" }, "Privacy Policy"))));
   runDeepLink(a, new URLSearchParams(location.search));
 }

@@ -653,3 +653,47 @@ html.qr-lock,html.qr-lock body{overflow:hidden}
 .qr-zoom-msg{min-height:0;margin:0;text-align:center;color:#ffb0b0}
 .qr-zoom-msg:empty{display:none}
 .qr-zoom-hint{margin:0;text-align:center;color:#d6e0ff;font-size:var(--fs-meta)}
+
+/* ---------- Documentation, Terms of Use and Privacy Policy (legal.js) ---------- */
+/* Only existing colour tokens and the fluid type scale are used, so every theme and text size (Aa) applies. */
+.legal{max-width:52rem;margin-inline:auto;padding:1.25rem 0 1rem;display:grid;gap:1rem;min-width:0}
+.legal h1{margin:.1em 0 0}
+.legal-tabs{display:flex;flex-wrap:wrap;gap:.5rem}
+.legal-tabs a{display:inline-flex;align-items:center;min-height:2.75rem;padding:.4rem 1rem;border:1px solid var(--line);border-radius:var(--pill);background:var(--surface);color:var(--text);font-size:var(--fs-label);font-weight:600;text-decoration:none}
+.legal-tabs a:hover{border-color:var(--accent)}
+.legal-tabs a[aria-current=page]{background:var(--accent);border-color:var(--accent);color:var(--on-accent);font-weight:750}
+.legal-dates{margin:0}
+.legal-lead{font-size:var(--fs-lead);color:var(--muted);margin:0}
+.legal-toc{gap:.5rem}
+.legal-toc ol{margin:0;padding-left:1.4rem;display:grid;gap:.1rem;font-size:var(--fs-label)}
+.legal-toc li a{display:inline-flex;align-items:center;min-height:2.25rem;overflow-wrap:anywhere}
+.legal-sec{display:grid;gap:.15rem;padding-top:.75rem;border-top:1px solid var(--line-soft);min-width:0}
+.legal-sec h2{scroll-margin-top:6rem;margin:0 0 .5rem}
+.legal-sec h2:focus-visible{outline:2px solid var(--focus);outline-offset:3px;border-radius:var(--r-sm)}
+.legal .legal-h3{margin:.6rem 0 .25rem}
+.legal p,.legal li,.legal dd{overflow-wrap:anywhere}
+.legal ul,.legal ol{margin:0 0 .75rem;padding-left:1.35rem;display:grid;gap:.45rem}
+.legal code{font:600 .92em ui-monospace,Menlo,Consolas,monospace;background:var(--surface-2);border:1px solid var(--line-soft);border-radius:.3rem;padding:.05em .35em;overflow-wrap:anywhere}
+.legal-note{margin:.25rem 0 .75rem;padding:.9rem 1.1rem;border:1px solid var(--line);border-left:4px solid var(--accent);border-radius:var(--r);background:var(--bg-raise);color:var(--text)}
+.legal-dl{margin:0 0 .75rem;display:grid;gap:.15rem}
+.legal-dl dt{margin-top:.6rem;font-weight:750;color:var(--strong)}
+.legal-dl dd{margin:0;color:var(--muted)}
+.legal-table{margin:0 0 1rem}
+.legal-table table{width:100%;border-collapse:collapse;font-size:var(--fs-label)}
+.legal-table th,.legal-table td{padding:.7rem .9rem;text-align:left;vertical-align:top;border-bottom:1px solid var(--line-soft);overflow-wrap:anywhere}
+.legal-table thead th{font-size:var(--fs-caption);font-weight:750;letter-spacing:.06em;text-transform:uppercase;color:var(--muted);background:var(--bg-raise);border-bottom:1px solid var(--line)}
+.legal-table tbody th{font-weight:750;color:var(--strong);min-width:7rem}
+.legal-table tbody tr:last-child>*{border-bottom:0}
+@media(max-width:39.99rem){
+  /* On phones each row becomes a small card, with the column name shown before each value. */
+  .legal-table thead{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0)}
+  .legal-table table,.legal-table tbody,.legal-table tr,.legal-table th,.legal-table td{display:block}
+  .legal-table tbody tr{padding:.35rem 0;border-bottom:1px solid var(--line)}
+  .legal-table tbody tr:last-child{border-bottom:0}
+  .legal-table tbody th{border-bottom:0;padding-bottom:.15rem}
+  .legal-table td{border-bottom:0;padding-top:.2rem;padding-bottom:.2rem}
+  .legal-table td::before{content:attr(data-label);display:block;font-size:var(--fs-caption);font-weight:750;letter-spacing:.05em;text-transform:uppercase;color:var(--muted)}
+}
+.legal-end{margin:.5rem 0 0}
+.foot-legal{font-size:var(--fs-meta)}
+.help-docs{margin:.25rem 0 0}

@@ -9,6 +9,7 @@ import { mountWidget, helpPage } from "./assistant/core/index.js";
 import { STEPS, CATS as ASSIST_CATS, validateAnswer } from "./assistant/applications/steps.js";
 import { setChildren } from "./dom-safe.js";
 import { readSnapshot, writeSnapshot } from "./marketplace-cache.js";
+import { legalPage } from "./legal.js";
 
 const app = document.querySelector("#app");
 // Single source of truth for offerings: the same list the application assistant uses (Robux via Plus, In-Game Gifting).
@@ -84,10 +85,12 @@ const routes = [
   [/^\/$/, home], [/^\/shop\/(RS[A-Z0-9]{10})$/, shopPage], [/^\/profile\/(.+)$/, profilePage],
   [/^\/login$/, loginPage], [/^\/register$/, registerPage], [/^\/recover$/, recoverPage], [/^\/account$/, accountPage],
   [/^\/apply(?:\/(APP-[A-Z0-9]+))?$/, applyPage], [/^\/orders$/, ordersPage], [/^\/notifications$/, () => state.me ? notificationsPage(show) : needLogin()], [/^\/cart$/, () => cartPage(show)], [/^\/help$/, () => helpPage(show)], [/^\/setup$/, setupPage],
+  // Documentation, Terms of Use and Privacy Policy (content in legal-docs.js, legal-terms.js, legal-privacy.js; the longer names are accepted too).
+  [/^\/(?:docs|documentation)$/, () => legalPage(show, "docs")], [/^\/(?:terms|terms-of-use)$/, () => legalPage(show, "terms")], [/^\/(?:privacy|privacy-policy)$/, () => legalPage(show, "privacy")],
   [/^\/dashboard(?:\/([^/]+))?(?:\/([a-z]+))?$/, (a, b) => dashboardPage(show, a, b)], [/^\/owner(?:\/([a-z]+))?$/, a => ownerPage(show, a)], [/^\/staff(?:\/([^/]+))?(?:\/([a-z]+))?$/, (a, b) => staffPage(show, a, b)]
 ];
 state.render = async () => {
-  renderNav(); refreshUnread(); setChildren("#subnav", [], { optional: true }); show(loading()); syncDock(); window.scrollTo(0, 0);
+  renderNav(); refreshUnread(); setChildren("#subnav", [], { optional: true }); show(loading()); syncDock(); window.scrollTo(0, 0); document.title = "RoShop StoreFront";
   const path = location.pathname.replace(/\/+$/, "") || "/";
   for (const [re, fn] of routes) {
     const m = re.exec(path); if (!m) continue;
