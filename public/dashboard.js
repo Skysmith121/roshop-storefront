@@ -136,15 +136,86 @@ export async function orders(shop, _meta, _base, perms) {
 }
 
 async function orderDetail(o) {
-  const { items } = await api(`/api/orders/${o.id}/items`);
+  // Proofs load alongside the items; a failed proof lookup (null) must never block the order details themselves.
+  const proofsReq = o.status === "payment_review" ? api(`/api/orders/${o.id}/proofs`).then(r => r.proofs || []).catch(() => null) : Promise.resolve(undefined);
+  const [{ items }, proofs] = await Promise.all([api(`/api/orders/${o.id}/items`), proofsReq]);
   return h("div", { class: "stack order-detail" }, h("div", { class: "stack" }, items.map(x => h("div", { class: "row between small" }, h("span", {}, `${x.quantity} × ${x.name}`), h("span", {}, money(x.line_total_minor))))),
     o.discount_minor ? h("div", { class: "row between small muted" }, h("span", {}, "Discounts applied"), h("span", {}, "−" + money(o.discount_minor))) : null,
-    h("div", { class: "row between" }, h("b", {}, "Total"), h("b", {}, money(o.total_minor))), o.status === "payment_review" && proofBox(o));
+    h("div", { class: "row between" }, h("b", {}, "Total"), h("b", {}, money(o.total_minor))), proofs !== undefined && proofBox(proofs));
 }
 
-function proofBox(o) {
-  const box = h("div", { class: "notice small" }, "Payment proof submitted. ", h("button", { class: "button sm ghost", onclick: async e => { e.target.disabled = true; try { const r = await api(`/api/orders/${o.id}/proofs`); box.replaceChildren(r.proofs.length ? r.proofs.map((p, i) => h("a", { href: `/api/payment-proofs/${p.id}`, target: "_blank", rel: "noopener" }, `View proof ${i + 1} (${p.mime_type.split("/")[1]}) `)) : "No proof on file."); } catch (err) { toast(err.message, true); e.target.disabled = false; } } }, "Show proof"));
-  return box;
+/* ---------- payment proof preview (order details) ---------- */
+// Proofs are private and served only by GET /api/payment-proofs/<id> to the signed-in buyer, owner, permitted staff or Platform Owner.
+// The <img> loads that same-origin URL directly (the session cookie goes with it), which the page's img-src 'self' policy allows.
+const proofSrc = id => `/api/payment-proofs/${encodeURIComponent(id)}`;
+
+/** proofs: array from /api/orders/:id/proofs, or null when that lookup failed. */
+function proofBox(proofs) {
+  if (proofs === null) return h("div", { class: "notice small" }, "The payment proof could not be loaded. Close and reopen Details to try again.");
+  if (!proofs.length) return h("div", { class: "notice small" }, "No payment proof on file for this order.");
+  return h("div", { class: "proof-box stack" }, h("b", {}, proofs.length > 1 ? `${proofs.length} payment proofs submitted` : "Payment proof submitted"),
+    h("div", { class: "proof-grid" }, proofs.map((p, i) => proofItem(p, i + 1))));
+}
+
+function proofItem(p, n) {
+  const src = proofSrc(p.id), name = `Payment proof ${n}`, holder = h("figure", { class: "proof-item" });
+  if (p.mime_type === "application/pdf") {          // a PDF cannot be previewed as an image: offer it as a download
+    holder.append(h("p", { class: "muted small" }, `${name} is a PDF.`), h("a", { class: "button sm", href: src, download: `payment-proof-${n}.pdf` }, "Download PDF"));
+    return holder;
+  }
+  const img = h("img", { class: "proof-img", src, alt: name, loading: "lazy", decoding: "async" });
+  img.addEventListener("error", () => holder.replaceChildren(h("p", { class: "muted small" }, `${name} could not be loaded.`), h("a", { class: "button sm ghost", href: src, target: "_blank", rel: "noopener" }, "Open proof")));
+  holder.append(h("button", { class: "proof-thumb", type: "button", "aria-label": `Enlarge ${name}`, onclick: () => openProofViewer({ src, name }) }, img), h("figcaption", { class: "muted small" }, "Tap the image to enlarge"));
+  return holder;
+}
+
+let proofViewerOpen = false;
+/** Full-screen proof view (reuses the .qr-lightbox shell): tap the image or use −/Reset/+ to zoom, scroll or drag to pan, Esc or Close to leave. */
+function openProofViewer({ src, name }) {
+  if (proofViewerOpen) return;
+  proofViewerOpen = true;
+  const opener = document.activeElement;
+  let zoom = 1;
+  const img = h("img", { class: "proof-zoom-img", src, alt: name, draggable: "false" });
+  const msg = h("p", { class: "qr-zoom-msg", role: "status" });
+  const stage = h("div", { class: "proof-stage" }, img);
+  const setZoom = z => {
+    zoom = Math.min(5, Math.max(1, z));
+    img.style.width = zoom > 1 ? `${zoom * 100}%` : "";
+    img.style.maxWidth = zoom > 1 ? "none" : "";
+    img.style.maxHeight = zoom > 1 ? "none" : "";
+    img.style.cursor = zoom > 1 ? "zoom-out" : "";
+  };
+  img.addEventListener("click", () => setZoom(zoom > 1 ? 1 : 2.5));
+  img.addEventListener("error", () => { msg.textContent = "This proof could not be loaded."; });
+  const btn = (text, label, fn) => h("button", { class: "qr-btn", type: "button", "aria-label": label, onclick: fn }, text);
+  const closeBtn = btn("✕ Close", "Close the proof view", () => close());
+  const box = h("div", { class: "qr-lightbox", role: "dialog", "aria-modal": "true", "aria-label": name },
+    h("div", { class: "qr-bar" }, h("b", {}, name), closeBtn), stage, msg,
+    h("div", { class: "qr-tools" }, btn("−", "Zoom out", () => setZoom(zoom / 1.5)), btn("Reset", "Reset zoom", () => setZoom(1)), btn("+", "Zoom in", () => setZoom(zoom * 1.5)),
+      h("a", { class: "qr-btn primary", href: src, target: "_blank", rel: "noopener" }, "Open in new tab")),
+    h("p", { class: "qr-zoom-hint" }, "Tap the image to zoom. Scroll or drag to move around when zoomed in."));
+  const onKey = e => {
+    if (e.key === "Escape") { e.preventDefault(); close(); }
+    else if (e.key === "+" || e.key === "=") setZoom(zoom * 1.25);
+    else if (e.key === "-") setZoom(zoom / 1.25);
+    else if (e.key === "0") setZoom(1);
+    else if (e.key === "Tab") {
+      const f = [...box.querySelectorAll("button, a[href]")], first = f[0], last = f[f.length - 1];
+      if (!box.contains(document.activeElement)) { e.preventDefault(); first.focus(); }
+      else if (e.shiftKey && document.activeElement === first) { e.preventDefault(); last.focus(); }
+      else if (!e.shiftKey && document.activeElement === last) { e.preventDefault(); first.focus(); }
+    }
+  };
+  function close() {
+    if (!proofViewerOpen) return;
+    proofViewerOpen = false;
+    document.removeEventListener("keydown", onKey, true); window.removeEventListener("popstate", close);
+    document.documentElement.classList.remove("qr-lock"); box.remove();
+    try { opener?.focus?.({ preventScroll: true }); } catch { /* element gone */ }
+  }
+  document.addEventListener("keydown", onKey, true); window.addEventListener("popstate", close);
+  document.documentElement.classList.add("qr-lock"); document.body.append(box); closeBtn.focus({ preventScroll: true });
 }
 
 export async function customers(shop, _meta, _base, perms) {

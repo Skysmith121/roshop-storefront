@@ -654,6 +654,16 @@ html.qr-lock,html.qr-lock body{overflow:hidden}
 .qr-zoom-msg:empty{display:none}
 .qr-zoom-hint{margin:0;text-align:center;color:#d6e0ff;font-size:var(--fs-meta)}
 
+/* ---- Order payment proof preview in the shop dashboard's order details (see proofBox in public/dashboard.js); the full-screen view reuses .qr-lightbox ---- */
+.proof-box{padding:.9rem 1.1rem;border:1px solid var(--line);border-radius:var(--r);background:var(--bg-raise)}
+.proof-grid{display:grid;gap:.75rem;grid-template-columns:repeat(auto-fill,minmax(min(100%,11rem),1fr))}
+.proof-item{margin:0;display:grid;gap:.4rem;justify-items:start;align-content:start;min-width:0}
+.proof-thumb{display:block;width:100%;padding:.35rem;background:var(--surface);border:1px solid var(--line);border-radius:var(--r-sm);cursor:zoom-in;touch-action:manipulation;-webkit-tap-highlight-color:transparent}
+.proof-thumb:focus-visible{outline:3px solid var(--focus);outline-offset:3px}
+.proof-img{display:block;width:100%;max-height:14rem;object-fit:contain;border-radius:.25rem;background:#fff}
+.proof-stage{flex:1 1 auto;min-height:0;display:flex;overflow:auto;-webkit-overflow-scrolling:touch}
+.proof-zoom-img{display:block;flex:none;margin:auto;max-width:100%;max-height:100%;object-fit:contain;background:#fff;border-radius:.5rem;cursor:zoom-in;-webkit-user-drag:none}
+
 /* ---------- Documentation, Terms of Use and Privacy Policy (legal.js) ---------- */
 /* Only existing colour tokens and the fluid type scale are used, so every theme and text size (Aa) applies. */
 .legal{max-width:52rem;margin-inline:auto;padding:1.25rem 0 1rem;display:grid;gap:1rem;min-width:0}
