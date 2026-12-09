@@ -75,3 +75,10 @@ STILL INCOMPLETE / LIMITATIONS
 - Multi-shop checkout places orders one by one; if one fails the others still go through and the failure is shown.
 - Pyodide and the front-end screens were not run in a browser here (syntax and import checks only).
 - No notifications, ratings/reviews, Terms/Privacy pages, load testing.
+
+=====================================================================
+PAYMENT QR UPDATE (optional shop QR + Download QR + click-to-zoom)
+=====================================================================
+1. Cloudflare > D1 > storefront-db > Console: paste migrations/0008_payment_qr.sql and run it once (safe to re-run). Do this before or right after deploying.
+2. Upload the changed files to GitHub (see the file list in the update notes). wrangler.jsonc and package.json are NOT changed; the existing PAYMENT_PROOFS bucket is reused (key prefix payment-qr/).
+3. Shop dashboard > Settings > "Payment QR code (optional)": upload PNG/JPEG/WebP (up to 1 MB). Needs R2 enabled by the Platform Owner. Without a QR, text payment instructions work exactly as before.

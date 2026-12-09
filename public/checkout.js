@@ -1,6 +1,7 @@
 // Checkout: instant browser estimate (Pyodide, with a plain-JS fallback) + Worker verification + reconfirmation.
 // The Worker is the only authority on prices, stock, discounts and totals; the estimate is for responsiveness only.
 import { state, api, h, money, toast, loading, errorPanel } from "./core.js";
+import { qrPanel, clearPayUi } from "./qr.js";
 
 /* ---------- global cart (one entry per shop) ---------- */
 const KEY = "sf_cart_v2";
@@ -86,7 +87,8 @@ export function mountCheckout(container, groups, onChange) {
     body.replaceChildren(...S.map(s => {
       const q = s.verified || s.est, g = s.g;
       if (s.result) return h("div", { class: "panel" }, h("h2", {}, `${g.name} — order placed ✔`), h("p", {}, "Reference: ", h("b", {}, s.result.reference), s.result.replayed ? " (already placed)" : ""), h("p", {}, "Total: ", h("b", {}, money(s.result.totalMinor))),
-        h("div", { class: "notice" }, h("b", {}, "How to pay"), h("p", { class: "small" }, s.result.paymentInstructions || "This shop has not added payment instructions yet. Contact the shop using the details on its profile.")));
+        h("div", { class: "notice" }, h("b", {}, "How to pay"), h("p", { class: "small" }, s.result.paymentInstructions || "This shop has not added payment instructions yet. Contact the shop using the details on its profile.")),
+        s.result.paymentQr && (s.qr ??= qrPanel({ orderId: s.result.orderId, qr: s.result.paymentQr, shopName: g.name })));   // built once and reused on redraw, so an opened QR stays open
       return h("div", { class: "panel" }, h("h2", {}, g.name),
         ...g.lines.map(l => h("div", { class: "row between" }, h("span", {}, `${l.qty} × ${l.name}`), h("span", {}, money(l.price * l.qty)))),
         q ? [h("div", { class: "row between" }, h("span", { class: "muted" }, "Subtotal"), h("span", {}, money(q.subtotal ?? q.subtotalMinor))),
@@ -118,7 +120,7 @@ export function mountCheckout(container, groups, onChange) {
       const items = s.g.lines.map(l => ({ productId: l.productId, quantity: l.qty }));
       try {
         const r = await api("/api/orders", { method: "POST", body: { shopId: s.g.shopId, items, ...(s.promoOk ? { promoCode: s.promo } : {}), idempotencyKey: s.key, checkoutGroup: group, expectedTotalMinor: s.verified.totalMinor ?? s.verified.total } });
-        s.result = r; s.err = ""; cart.clearShop(s.g.uid);
+        s.result = r; s.err = ""; cart.clearShop(s.g.uid); clearPayUi();   // a new order starts a fresh payment: forget the last opened QR view
       } catch (e) {
         if (e.status === 409 && e.message.includes("price changed")) { await verify(s); s.changed = true; changedNow = true; s.err = ""; }
         else if (e.status === 409 && /promo code/i.test(e.message)) { s.promoOk = false; s.promo = ""; s.promoMsg = e.message; await verify(s); s.changed = true; changedNow = true; s.err = ""; }
