@@ -83,7 +83,7 @@ const routes = [
   [/^\/dashboard(?:\/([^/]+))?(?:\/([a-z]+))?$/, (a, b) => dashboardPage(show, a, b)], [/^\/owner(?:\/([a-z]+))?$/, a => ownerPage(show, a)], [/^\/staff(?:\/([^/]+))?(?:\/([a-z]+))?$/, (a, b) => staffPage(show, a, b)]
 ];
 state.render = async () => {
-  renderNav(); refreshUnread(); show(loading()); syncDock(); window.scrollTo(0, 0);
+  renderNav(); refreshUnread(); document.querySelector("#subnav")?.replaceChildren(); show(loading()); syncDock(); window.scrollTo(0, 0);
   const path = location.pathname.replace(/\/+$/, "") || "/";
   for (const [re, fn] of routes) {
     const m = re.exec(path); if (!m) continue;
@@ -192,12 +192,7 @@ async function home() {
         h("div", { class: "hero-actions" },
           h("a", { class: "button lg", href: "#shops", onclick: e => { e.preventDefault(); toShops(); } }, "Browse Shops →"),
           h("a", { class: "button ghost lg", href: "/help?topic=premium" }, icon("crown"), "Get Premium →")),
-        stats,
-        h("nav", { class: "lp-jump", "aria-label": "Jump to a section" },
-          h("a", { href: "#categories", onclick: e => { e.preventDefault(); scrollToEl(document.getElementById("cats-h")); } }, "Categories"),
-          h("a", { href: "#shops", onclick: e => { e.preventDefault(); toShops(); } }, "Shops"),
-          h("a", { href: "#top-shops", onclick: e => { e.preventDefault(); if (!topSection.hidden) scrollToEl(document.getElementById("top-h")); else toShops(); } }, "High-rated"),
-          h("a", { href: "#how", onclick: e => { e.preventDefault(); scrollToEl(document.getElementById("how-h")); } }, "How it works"))),
+        stats),
       h("div", { class: "lp-art", "aria-hidden": "true" },
         h("span", { class: "lp-art-glow" }), logoImg,
         h("span", { class: "lp-float f1" }, icon("bag", "lp-i lg")), h("span", { class: "lp-float f2" }, icon("crown", "lp-i lg")),
@@ -231,6 +226,13 @@ async function home() {
         h("li", {}, h("div", {}, h("b", {}, "Order and pay"), h("span", {}, "Follow the shop’s payment instructions, then follow your order under My orders.")))))),
     sell && h("section", { class: "band section", "aria-labelledby": "sell-h" }, h("div", {}, h("h2", { id: "sell-h" }, "Run a shop?"), h("p", {}, "Apply to sell Robux via Plus or In-Game Gifting. Every application is reviewed before a shop goes public.")),
       h("a", { class: "button", href: "/apply" }, "Apply to sell")));
+  // Section links live in the sticky header (#subnav) while the landing page is showing; state.render empties it on every navigation.
+  const jump = (text, id, fn) => h("a", { href: "#" + id, onclick: e => { e.preventDefault(); fn(); } }, text);
+  document.querySelector("#subnav").replaceChildren(
+    jump("Categories", "categories", () => scrollToEl(document.getElementById("cats-h"))),
+    jump("Shops", "shops", toShops),
+    jump("High-rated", "top-shops", () => scrollToEl(document.getElementById(topSection.hidden ? "shops-h" : "top-h"))),
+    jump("How it works", "how", () => scrollToEl(document.getElementById("how-h"))));
   api("/api/marketplace/stats").then(s => { stats.textContent = `${s.shops} open shop${s.shops === 1 ? "" : "s"} · ${s.completedOrders} completed order${s.completedOrders === 1 ? "" : "s"}`; }).catch(() => {});
   // High-Rated Shops: the marketplace has no star ratings yet, so reputation is the completed-order record the API already returns.
   // Top four shops with at least one completed order; if there are none yet the shelf explains that instead of showing zero-order shops as "high rated".
