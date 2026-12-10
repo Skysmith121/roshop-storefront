@@ -129,6 +129,55 @@ export async function shopOrders(env: Env, user: AuthUser, shopId: string) {
   const rows = await env.DB.prepare(`SELECT ${ORDER_COLS},a.username AS customer_username FROM orders o JOIN accounts a ON a.id=o.customer_account_id WHERE o.shop_id=? ORDER BY o.created_at DESC LIMIT 200`).bind(shopId).all();
   return json({ orders: rows.results });
 }
+/* ---------- shop owner data export (generated on demand from existing rows; nothing is stored or logged) ---------- */
+const EXPORT_MAX = 5000;
+/** CSV cell: quoted when needed, and text that a spreadsheet could run as a formula is neutralised with a leading apostrophe. */
+function csvCell(v: unknown): string {
+  if (v === null || v === undefined) return "";
+  let t = String(v);
+  if (typeof v === "string" && /^[=+\-@\t\r]/.test(t)) t = "'" + t;
+  return /[",\r\n]/.test(t) ? '"' + t.replace(/"/g, '""') + '"' : t;
+}
+const peso = (minor: unknown) => ((Number(minor) || 0) / 100).toFixed(2);
+/**
+ * GET /api/shops/:id/export?type=orders|customers&format=csv|json
+ * Owner of THIS shop only (staff are not included: a bulk export is an owner decision).
+ * Operational fields only: no payment proofs or their links, no payment instructions, no QR, no customer contact or account details beyond the username the owner already sees.
+ */
+export async function exportShopData(env: Env, user: AuthUser, shopId: string, url: URL) {
+  const access = await shopAccess(env, user, shopId);
+  if (!access || !access.isOwner) return error("Shop not found.", 404);
+  const type = url.searchParams.get("type"), format = url.searchParams.get("format") ?? "csv";
+  if (type !== "orders" && type !== "customers") return error("Choose what to export: orders or customers.");
+  if (format !== "csv" && format !== "json") return error("Choose a format: CSV or JSON.");
+  if (!await rateLimit(env, "export:" + user.id, 10, 3600)) return error("Too many exports. Try again later.", 429);
+
+  let columns: string[], rows: Record<string, unknown>[], truncated: boolean;
+  if (type === "orders") {
+    const res = (await env.DB.prepare(`SELECT o.reference,o.status,o.payment_status,o.subtotal_minor,o.discount_minor,o.total_minor,o.currency,o.created_at,o.completed_at,a.username AS customer_username,
+        (SELECT GROUP_CONCAT(i.product_name_snapshot || ' x' || i.quantity, '; ') FROM order_items i WHERE i.order_id=o.id) AS items
+      FROM orders o JOIN accounts a ON a.id=o.customer_account_id WHERE o.shop_id=? ORDER BY o.created_at DESC LIMIT ?`).bind(shopId, EXPORT_MAX + 1).all<any>()).results;
+    columns = ["reference", "status", "payment_status", "customer_username", "items", "subtotal", "discount", "total", "currency", "placed_at", "completed_at"];
+    rows = res.slice(0, EXPORT_MAX).map(o => ({ reference: o.reference, status: o.status, payment_status: o.payment_status, customer_username: o.customer_username, items: o.items ?? "",
+      subtotal: peso(o.subtotal_minor), discount: peso(o.discount_minor), total: peso(o.total_minor), currency: o.currency, placed_at: o.created_at, completed_at: o.completed_at ?? "" }));
+    truncated = res.length > EXPORT_MAX;
+  } else {
+    const res = (await env.DB.prepare(`SELECT a.username,COUNT(*) AS orders_total,SUM(CASE WHEN o.status='completed' THEN 1 ELSE 0 END) AS completed,
+        COALESCE(SUM(CASE WHEN o.status='completed' THEN o.total_minor ELSE 0 END),0) AS spend,MIN(o.created_at) AS first_order,MAX(o.created_at) AS last_order
+      FROM orders o JOIN accounts a ON a.id=o.customer_account_id WHERE o.shop_id=? GROUP BY a.id ORDER BY last_order DESC LIMIT ?`).bind(shopId, EXPORT_MAX + 1).all<any>()).results;
+    columns = ["username", "orders_total", "orders_completed", "completed_spend", "first_order_at", "last_order_at"];
+    rows = res.slice(0, EXPORT_MAX).map(c => ({ username: c.username, orders_total: c.orders_total, orders_completed: c.completed, completed_spend: peso(c.spend), first_order_at: c.first_order, last_order_at: c.last_order }));
+    truncated = res.length > EXPORT_MAX;
+  }
+  if (!rows.length) return error(type === "orders" ? "There are no orders to export yet." : "There are no customers to export yet.", 409);
+
+  const day = new Date().toISOString().slice(0, 10), name = `roshop-${access.uid}-${type}-${day}.${format}`;
+  const headers: Record<string, string> = { "cache-control": "no-store", "content-disposition": `attachment; filename="${name}"`, "x-content-type-options": "nosniff", "access-control-expose-headers": "x-export-truncated, content-disposition" };
+  if (truncated) headers["x-export-truncated"] = "1";
+  if (format === "json") return new Response(JSON.stringify({ shop: access.uid, type, exportedAt: new Date().toISOString(), count: rows.length, rows }, null, 2), { headers: { ...headers, "content-type": "application/json; charset=utf-8" } });
+  const csv = "\uFEFF" + [columns.join(","), ...rows.map(r => columns.map(c => csvCell(r[c])).join(","))].join("\r\n") + "\r\n";
+  return new Response(csv, { headers: { ...headers, "content-type": "text/csv; charset=utf-8" } });
+}
 export async function orderItems(env: Env, user: AuthUser, orderId: string) {
   const o = await env.DB.prepare("SELECT o.customer_account_id,o.shop_id,s.owner_account_id FROM orders o JOIN shops s ON s.id=o.shop_id WHERE o.id=?").bind(orderId).first<any>();
   if (!o || (o.customer_account_id !== user.id && o.owner_account_id !== user.id && !await hasPermission(env, user.id, o.shop_id, "orders_view"))) return error("Order not found.", 404);

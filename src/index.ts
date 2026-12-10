@@ -92,6 +92,7 @@ async function authed(request: Request, env: Env, user: AuthUser, method: string
     if (is("PATCH", "shops", b, "products", null)) return Shops.updateProduct(request, env, user, b, d);
     if (is("GET", "shops", b, "orders")) return Orders.shopOrders(env, user, b);
     if (is("GET", "shops", b, "customers")) return Shops.listCustomers(env, user, b);
+    if (is("GET", "shops", b, "export")) return Orders.exportShopData(env, user, b, new URL(request.url));   // owner only; generated on demand, never stored
     /* staff management: the shop's owner only */
     if (is("GET", "shops", b, "staff")) return Staff.listStaff(env, user, b);
     if (is("POST", "shops", b, "staff")) return Staff.inviteStaff(request, env, user, b);
