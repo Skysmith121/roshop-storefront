@@ -27,6 +27,15 @@
     { "binding": "PAYMENT_PROOFS", "bucket_name": "storefront-payment-proofs" },
     { "binding": "MEDIA_BUCKET", "bucket_name": "storefront-media" }
   ],
+  // Live order sessions: one SQLite-backed Durable Object per order (idFromName(orderId)). Hibernating WebSockets, 1-hour alarm, wiped with deleteAll().
+  "durable_objects": {
+    "bindings": [
+      { "name": "ORDER_SESSION", "class_name": "OrderSession" }
+    ]
+  },
+  "migrations": [
+    { "tag": "v1-order-session", "new_sqlite_classes": ["OrderSession"] }
+  ],
   "triggers": { "crons": ["*/5 * * * *"] },
   "vars": {
     "APP_NAME": "RoShop StoreFront",
