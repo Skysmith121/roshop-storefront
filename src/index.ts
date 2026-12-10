@@ -7,6 +7,7 @@ import * as Shops from "./shops";
 import * as Loyalty from "./loyalty";
 import * as Orders from "./orders";
 import * as Premium from "./premium";
+import { setPartner } from "./partner/routes";
 import * as Checkout from "./premiumCheckout";
 import * as Notifications from "./notifications";
 import * as Admin from "./admin";
@@ -161,6 +162,8 @@ async function authed(request: Request, env: Env, user: AuthUser, method: string
   if (is("GET", "notifications", "unread-count")) return Notifications.unreadCount(env, user);
   if (is("POST", "notifications", null, "read")) return Notifications.markRead(env, user, b);
   if (is("POST", "notifications", null, "activate")) return Notifications.activateFromNotification(env, user, b);
+
+  if (is("POST", "partner", "shops", null)) return setPartner(request, env, user, c);
 
   /* platform owner only */
   if (a === "admin") {

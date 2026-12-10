@@ -32,5 +32,5 @@ export async function getProfile(env: Env, rest: string) {
     premiumActive = !!e && (!e.expires_at || e.expires_at > new Date().toISOString().slice(0, 19).replace("T", " "));
   }
   if (premiumRoute && !premiumActive) return error("Profile not found.", 404);
-  return json({ type: p.entity_type, uid: p.uid, displayName: p.display_name, description: p.description, verified: !!p.verified, premium: premiumActive, shop: shopInfo, route: premiumRoute ? "premium" : "standard" });
+  return json({ type: p.entity_type, uid: p.uid, displayName: p.display_name, description: p.description, verified: !!p.verified, officialPartner: p.entity_type === "shop" && !!(await env.DB.prepare("SELECT 1 AS x FROM shops WHERE uid=? AND is_official_partner=1").bind(p.uid).first()), premium: premiumActive, shop: shopInfo, route: premiumRoute ? "premium" : "standard" });
 }

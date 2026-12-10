@@ -6,7 +6,7 @@ import { currentTier, effectiveTiers, isPremium, getSettings } from "./loyalty";
 const esc = (s: string) => s.replace(/[\\%_]/g, m => "\\" + m);
 
 /** Shared SELECT for shop cards. Only active, public shops are ever returned. */
-const CARD = `SELECT s.uid,s.name,s.description,s.category,s.icon,s.accent,s.accepting_orders,p.verified,${premiumSql("s")} AS premium,
+const CARD = `SELECT s.uid,s.name,s.description,s.category,s.icon,s.accent,s.accepting_orders,s.is_official_partner,p.verified,${premiumSql("s")} AS premium,
   (SELECT COUNT(*) FROM orders o WHERE o.shop_id=s.id AND o.status='completed') AS completed_orders,
   (SELECT COUNT(*) FROM products pr WHERE pr.shop_id=s.id AND pr.active=1 AND pr.moderated=0) AS product_count,
   (SELECT updated_at FROM shop_media m WHERE m.shop_id=s.id AND m.kind='logo') AS logo_v,
@@ -17,7 +17,7 @@ export function cardOut(r: any) {
   const premium = !!r.premium;
   return {
     uid: r.uid, name: r.name, description: r.description, category: publicCategory(r.category), icon: r.icon, accent: r.accent,
-    acceptingOrders: !!r.accepting_orders, verified: !!r.verified, premium,
+    acceptingOrders: !!r.accepting_orders, verified: !!r.verified, officialPartner: !!r.is_official_partner, premium,
     completedOrders: r.completed_orders, productCount: r.product_count,
     logo: premium && r.logo_v ? `/media/shop/${r.uid}/logo?v=${encodeURIComponent(r.logo_v)}` : null,
     banner: premium && r.banner_v ? `/media/shop/${r.uid}/banner?v=${encodeURIComponent(r.banner_v)}` : null

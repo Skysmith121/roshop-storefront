@@ -104,7 +104,7 @@ const notFound = () => error("Shop not found.", 404);
 
 export async function listMyShops(env: Env, user: AuthUser) {
   const rows = await env.DB.prepare(`SELECT s.id,s.uid,s.name,s.description,s.category,s.status,s.icon,s.accent,s.accepting_orders,s.payment_instructions,s.proof_required,s.contact_details,s.premium_until,s.premium_lifetime,s.premium_suspended,
-    ${premiumSql("s")} AS premium, p.verified,
+    ${premiumSql("s")} AS premium, p.verified, s.is_official_partner,
     EXISTS(SELECT 1 FROM shop_media m WHERE m.shop_id=s.id AND m.kind='logo') AS has_logo, EXISTS(SELECT 1 FROM shop_media m WHERE m.shop_id=s.id AND m.kind='banner') AS has_banner
     FROM shops s JOIN profiles p ON p.uid=s.uid WHERE s.owner_account_id=? ORDER BY s.created_at DESC`).bind(user.id).all();
   return json({ shops: rows.results, icons: ICONS, colors: COLORS, categories: CATEGORIES, r2: await r2Enabled(env) });
