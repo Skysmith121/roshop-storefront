@@ -16,6 +16,9 @@ import * as Promos from "./promos";
 import * as Announcement from "./announcement";
 import * as PaymentQr from "./paymentQr";
 import { handleCustomerRobloxRoute } from "./roblox-gifting/customer-username-routes";
+import { handleShopServicesPublicRoute, handleShopServicesOwnerRoute } from "./roblox-gifting/phase2-routes";
+import { handleOrderServiceRoute } from "./roblox-gifting/order-service-routes";
+import { sweepClosedOrderProofs } from "./roblox-gifting/order-proof-purge";
 import { processProofDeletions, housekeeping, processObjectCleanup } from "./retention";
 
 async function route(request: Request, env: Env): Promise<Response> {
@@ -27,6 +30,9 @@ async function route(request: Request, env: Env): Promise<Response> {
   if (root !== "api" && root !== "media") return env.ASSETS.fetch(request);
 
   if (root === "media") return method === "GET" && a === "shop" && seg.length === 4 ? Shops.serveMedia(env, b, c) : error("Not found.", 404);
+
+  /* shop services (Robux via Plus, In-Game Gifting, experiences): public reads */
+  { const r = await handleShopServicesPublicRoute(request, env, method, seg); if (r) return r; }
 
   /* ---- public ---- */
   if (method === "GET" && a === "profiles") return Profiles.getProfile(env, seg.slice(2).join("/"));
@@ -61,6 +67,12 @@ async function authed(request: Request, env: Env, user: AuthUser, method: string
 
   /* private Roblox username (own account only) */
   { const r = await handleCustomerRobloxRoute(request, env, user, method, seg); if (r) return r; }
+
+  /* shop services: owner management (Phase 2) */
+  { const r = await handleShopServicesOwnerRoute(request, env, user, method, seg); if (r) return r; }
+
+  /* service orders, staff final price, delivery proof, order close with immediate proof purge (Phase 3); answers before the orders block below */
+  { const r = await handleOrderServiceRoute(request, env, user, method, seg); if (r) return r; }
 
   /* applications */
   if (is("GET", "applications", "mine")) return Shops.myApplications(env, user);
@@ -219,6 +231,6 @@ export default {
     }
   },
   async scheduled(_event: ScheduledEvent, env: Env, ctx: ExecutionContext) {
-    ctx.waitUntil(Promise.all([processProofDeletions(env), processObjectCleanup(env), housekeeping(env)]));
+    ctx.waitUntil(Promise.all([processProofDeletions(env), processObjectCleanup(env), housekeeping(env), sweepClosedOrderProofs(env)]));
   }
 };
