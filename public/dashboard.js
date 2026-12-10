@@ -148,9 +148,10 @@ export async function orders(shop, _meta, _base, perms) {
   const want = new URLSearchParams(location.search).get("status");
   let cur = ORDER_FILTERS.some(f => f[0] === want) ? want : "all", q = "";
   const results = h("div", {});
-  const chipEls = ORDER_FILTERS.map(([k, t, test]) => h("button", { class: "chip", type: "button", onclick: () => { cur = k; draw(); } }, `${t} (${list.filter(test).length})`));
+  const countOf = test => list.filter(test).length;
+  const filter = orderFilterMenu(ORDER_FILTERS.map(([k, t, test]) => ({ key: k, text: t, count: () => countOf(test) })), () => cur, k => { cur = k; draw(); });
   const draw = () => {
-    chipEls.forEach((c, i) => c.setAttribute("aria-pressed", String(ORDER_FILTERS[i][0] === cur)));
+    filter.refresh();
     const test = ORDER_FILTERS.find(f => f[0] === cur)[2], needle = q.trim().toLowerCase();
     const rows = list.filter(test).filter(o => !needle || o.reference.toLowerCase().includes(needle) || String(o.customer_username || "").toLowerCase().includes(needle))
       .map(o => ({ cells: [h("b", {}, o.reference), o.customer_username, date(o.created_at), h("b", {}, money(o.total_minor)), statusBadge(o.status)], actions: buttons(o), detail: () => orderDetail(o), detailLabel: "Details" }));
@@ -158,7 +159,126 @@ export async function orders(shop, _meta, _base, perms) {
   };
   draw();
   return h("div", { class: "stack" }, perms && !perms.has("orders_update") && h("div", { class: "notice small" }, "You can view orders but not change them."),
-    h("div", { class: "toolbar" }, h("input", { type: "search", placeholder: "Search by order or customer", "aria-label": "Search orders", maxlength: "60", oninput: e => { q = e.target.value; draw(); } }), h("div", { class: "chips", role: "group", "aria-label": "Filter orders" }, chipEls)), results);
+    h("div", { class: "toolbar order-toolbar" }, h("input", { type: "search", placeholder: "Search by order or customer", "aria-label": "Search orders", maxlength: "60", oninput: e => { q = e.target.value; draw(); } }), filter.el), results);
+}
+
+let orderFilterSeq = 0;
+/** One button + menu for the order status filter, identical on every device.
+ *  Opens on click/tap or ArrowDown/Up/Enter/Space (never on hover); closes on selection, Escape, Tab, or a click/tap/focus outside.
+ *  The menu is position:fixed and placed from the button's on-screen box, flipped and clamped so it always stays inside the viewport.
+ *  options: [{ key, text, count() }]; getCur() returns the active key; onPick(key) applies it. */
+function orderFilterMenu(options, getCur, onPick) {
+  const id = `order-filter-${++orderFilterSeq}`;
+  const labelEl = h("span", { class: "of-label" });
+  const btn = h("button", { class: "of-btn", type: "button", id: `${id}-btn`, "aria-haspopup": "menu", "aria-expanded": "false", "aria-controls": `${id}-menu` },
+    labelEl, h("span", { class: "of-caret", "aria-hidden": "true" }, "▾"));
+  const items = options.map(o => {
+    const name = h("span", { class: "of-name" }, o.text), num = h("span", { class: "of-count" });
+    const el = h("button", { class: "of-item", type: "button", role: "menuitemradio", tabindex: "-1", "aria-checked": "false", "data-key": o.key }, name, num);
+    el.addEventListener("click", () => pick(o.key));
+    return { o, el, num };
+  });
+  const menu = h("div", { class: "of-menu", id: `${id}-menu`, role: "menu", "aria-labelledby": `${id}-btn`, hidden: true }, items.map(i => i.el));
+  const el = h("div", { class: "order-filter" }, btn, menu);
+  let open = false;
+
+  const refresh = () => {
+    const cur = getCur(), active = options.find(o => o.key === cur) || options[0];
+    const text = `Filter: ${active.text} (${active.count()})`;
+    labelEl.textContent = text;
+    btn.setAttribute("aria-label", `${text}. Choose an order status filter`);
+    btn.dataset.active = String(active.key !== options[0].key);
+    for (const i of items) {
+      const n = i.o.count();
+      i.num.textContent = String(n);
+      i.el.setAttribute("aria-checked", String(i.o.key === cur));
+      i.el.setAttribute("aria-label", `${i.o.text}, ${n} ${n === 1 ? "order" : "orders"}`);
+    }
+  };
+
+  const place = () => {
+    if (!open) return;
+    if (!btn.isConnected) { close(false); return; }
+    const root = document.documentElement, rem = parseFloat(getComputedStyle(root).fontSize) || 16;
+    const edge = rem * 0.5, gap = rem * 0.35;
+    const vw = root.clientWidth || window.innerWidth, vh = root.clientHeight || window.innerHeight;
+    const r = btn.getBoundingClientRect();
+    menu.style.minWidth = `${Math.min(r.width, vw - edge * 2)}px`;
+    menu.style.maxHeight = "";
+    const w = menu.offsetWidth, natural = menu.scrollHeight;
+    let left = r.left;
+    if (left + w > vw - edge) left = r.right - w;          // align to the button's right edge when there is no room on the right
+    left = Math.max(edge, Math.min(left, vw - edge - w));   // never past either side of the screen
+    const below = vh - r.bottom - gap - edge, above = r.top - gap - edge;
+    const up = natural > below && above > below;
+    const room = Math.max(rem * 6, up ? above : below);
+    const height = Math.min(natural, room);
+    menu.style.left = `${left}px`;
+    menu.style.top = `${up ? r.top - gap - height : r.bottom + gap}px`;
+    menu.style.maxHeight = `${room}px`;
+    menu.dataset.side = up ? "top" : "bottom";
+  };
+
+  const focusItem = n => { const list = items.map(i => i.el); const k = (n + list.length) % list.length; list[k].focus({ preventScroll: true }); list[k].scrollIntoView({ block: "nearest" }); };
+  const curIndex = () => Math.max(0, items.findIndex(i => i.o.key === getCur()));
+
+  const onDocPointer = e => { if (!el.contains(e.target)) close(false); };
+  const onDocFocus = e => { if (!el.contains(e.target)) close(false); };
+  const onReflow = () => place();
+
+  function show(focusAt) {
+    if (open) return;
+    open = true;
+    refresh();
+    menu.hidden = false;
+    btn.setAttribute("aria-expanded", "true");
+    place();
+    document.addEventListener("pointerdown", onDocPointer, true);
+    document.addEventListener("focusin", onDocFocus, true);
+    window.addEventListener("resize", onReflow);
+    window.addEventListener("scroll", onReflow, { capture: true, passive: true });
+    window.visualViewport?.addEventListener("resize", onReflow);
+    if (focusAt != null) focusItem(focusAt);
+  }
+  function close(returnFocus) {
+    if (!open) return;
+    open = false;
+    menu.hidden = true;
+    btn.setAttribute("aria-expanded", "false");
+    document.removeEventListener("pointerdown", onDocPointer, true);
+    document.removeEventListener("focusin", onDocFocus, true);
+    window.removeEventListener("resize", onReflow);
+    window.removeEventListener("scroll", onReflow, { capture: true });
+    window.visualViewport?.removeEventListener("resize", onReflow);
+    if (returnFocus && btn.isConnected) btn.focus({ preventScroll: true });
+  }
+  function pick(key) {
+    close(true);
+    if (key !== getCur()) onPick(key); else refresh();
+  }
+
+  btn.addEventListener("click", () => open ? close(true) : show(curIndex()));
+  btn.addEventListener("keydown", e => {
+    if (e.key === "ArrowDown") { e.preventDefault(); open ? focusItem(curIndex()) : show(curIndex()); }
+    else if (e.key === "ArrowUp") { e.preventDefault(); open ? focusItem(items.length - 1) : show(items.length - 1); }
+    else if (e.key === "Escape" && open) { e.preventDefault(); e.stopPropagation(); close(true); }
+  });
+  menu.addEventListener("keydown", e => {
+    const at = items.findIndex(i => i.el === document.activeElement);
+    if (e.key === "ArrowDown") { e.preventDefault(); focusItem(at + 1); }
+    else if (e.key === "ArrowUp") { e.preventDefault(); focusItem(at - 1); }
+    else if (e.key === "Home") { e.preventDefault(); focusItem(0); }
+    else if (e.key === "End") { e.preventDefault(); focusItem(items.length - 1); }
+    else if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); close(true); }
+    else if (e.key === "Tab") close(false);
+    else if (e.key.length === 1 && /\S/.test(e.key)) {          // type-ahead: jump to the next option starting with that letter
+      const ch = e.key.toLowerCase(), n = items.length;
+      for (let s = 1; s <= n; s++) { const k = (at + s + n) % n; if (items[k].o.text.toLowerCase().startsWith(ch)) { focusItem(k); break; } }
+    }
+  });
+
+  refresh();
+  return { el, refresh };
 }
 
 async function orderDetail(o) {
