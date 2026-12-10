@@ -1,3 +1,4 @@
+import { trustBadge, trustName } from "./partner/badges.js";
 // RoShop StoreFront — shared helpers. All text is inserted with textContent (never innerHTML).
 export const state = { me: null, render: null };
 
@@ -60,9 +61,9 @@ export function go(path, replace = false) {
 }
 
 /* ---- badges ---- */
-export const verifiedBadge = () => h("span", { class: "badge verified", title: "Verified by RoShop StoreFront" }, "✔ Verified");
-export const premiumBadge = () => h("span", { class: "badge premium", title: "Premium Subscriber" }, "★ Premium");
-export const officialBadge = () => h("span", { class: "badge official" }, "✔ Official");
+export const verifiedBadge = () => trustBadge("verified");
+export const premiumBadge = () => trustBadge("premium");
+export const officialBadge = () => h("span", { class: "badge trust owner", title: "RoShop platform owner" }, h("img", { class: "trust-icon", src: "/partner/owner.svg", alt: "" }), "Official");
 const TONE = { approved: "ok", completed: "ok", active: "ok", processing: "warn", pending_approval: "warn", under_review: "warn", requires_changes: "warn", awaiting_payment: "warn", payment_review: "warn", pending: "warn", rejected: "bad", cancelled: "bad", refunded: "bad", withdrawn: "", suspended: "bad", unused: "warn", redeemed: "ok", activated: "ok", expired: "bad", revoked: "bad", failed: "bad" };
 export const statusBadge = s => h("span", { class: "badge " + (TONE[s] ?? "") }, label(s));
 
@@ -79,13 +80,12 @@ export function bannerEl(shop) {
   if (shop.banner) el.style.backgroundImage = `url("${shop.banner}")`;
   return el;
 }
-export const shopBadges = s => h("span", { class: "row" }, s.verified && verifiedBadge(), s.premium && premiumBadge());
 
 export function shopCard(s) {
   const n = s.completedOrders, p = s.productCount;
   return h("article", { class: "card" }, bannerEl(s), h("div", { class: "body" }, logoEl(s),
-    h("h3", {}, h("a", { href: `/shop/${s.uid}` }, s.name)),
-    h("div", { class: "row" }, offeringBadge(s.category), shopBadges(s)),
+    trustName(s, h("a", { href: `/shop/${s.uid}` }, s.name)),
+    h("div", { class: "row" }, offeringBadge(s.category)),
     h("p", {}, s.description),
     h("p", { class: "meta" }, h("span", {}, `${n} completed order${n === 1 ? "" : "s"}`), h("span", {}, `${p} product${p === 1 ? "" : "s"}`)),
     h("span", { class: "visit", "aria-hidden": "true" }, "View shop")));

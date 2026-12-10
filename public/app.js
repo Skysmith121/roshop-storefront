@@ -1,4 +1,5 @@
-import { state, api, h, money, date, label, ICON, nodesOnly, offeringBadge, toast, loading, empty, errorPanel, go, USERNAME_PATTERN, USERNAME_HINT, checkUsername, verifiedBadge, premiumBadge, officialBadge, statusBadge, logoEl, bannerEl, shopBadges, shopCard, form, say, secretPanel } from "./core.js";
+import { trustRow } from "./partner/badges.js";
+import { state, api, h, money, date, label, ICON, nodesOnly, offeringBadge, toast, loading, empty, errorPanel, go, USERNAME_PATTERN, USERNAME_HINT, checkUsername, officialBadge, statusBadge, logoEl, bannerEl, shopCard, form, say, secretPanel } from "./core.js";
 import { dashboardPage, ownerPage } from "./dashboard.js";
 import { staffPage } from "./staff.js";
 import { startAnnouncements } from "./announcement.js";
@@ -335,7 +336,7 @@ async function shopPage(uid) {
     state.me && !r.isOwner && h("a", { class: "small muted", href: `/help?report=product:${p.id}` }, "Report this product"));
   const loy = r.loyalty;
   show(h("a", { href: "/" }, "← All shops"),
-    h("div", { class: "hdr" }, bannerEl(s), h("div", { class: "body" }, logoEl(s), h("h1", {}, s.name), h("div", { class: "row" }, offeringBadge(s.category), shopBadges(s), h("a", { class: "button sm ghost", href: `/profile/${s.uid}` }, "Profile " + s.uid), state.me && !r.isOwner && h("a", { class: "button sm ghost", href: `/help?report=shop:${s.uid}` }, "Report shop")), h("p", { class: "muted" }, s.description),
+    h("div", { class: "hdr" }, bannerEl(s), h("div", { class: "body" }, logoEl(s), h("h1", {}, s.name), trustRow(s), h("div", { class: "row" }, offeringBadge(s.category), h("a", { class: "button sm ghost", href: `/profile/${s.uid}` }, "Profile " + s.uid), state.me && !r.isOwner && h("a", { class: "button sm ghost", href: `/help?report=shop:${s.uid}` }, "Report shop")), h("p", { class: "muted" }, s.description),
       h("p", { class: "meta" }, `${s.completedOrders} completed orders`), r.isOwner && h("a", { class: "button sm ghost", href: "/dashboard" }, "Manage this shop"))),
     !s.acceptingOrders && h("div", { class: "notice section" }, "This shop is not accepting orders right now."),
     r.discounts.length ? h("section", { class: "section" }, h("h2", {}, "Offers"), h("div", { class: "row" }, r.discounts.map(d => h("span", { class: "badge ok" }, `${d.label}: ${d.kind === "percent" ? d.amount + "% off" : money(d.amount) + " off"}${d.minPurchaseMinor ? ` (min ${money(d.minPurchaseMinor)})` : ""}`)))) : null,
@@ -352,7 +353,7 @@ async function shopPage(uid) {
 async function profilePage(rest) {
   const p = await api("/api/profiles/" + rest);
   if (p.official) return show(h("div", { class: "section stack narrow" }, h("div", { class: "panel" }, h("h1", {}, p.displayName || "RoShop", " ", officialBadge()), h("div", { class: "row" }, h("span", { class: "badge" }, "Official"), h("span", { class: "badge" }, "RoShop_Official")), h("p", { class: "muted" }, p.description))));
-  show(h("div", { class: "section stack narrow" }, h("div", { class: "panel" }, h("h1", {}, p.displayName), h("div", { class: "row" }, p.verified && verifiedBadge(), p.premium && premiumBadge(), h("span", { class: "badge" }, p.uid)),
+  show(h("div", { class: "section stack narrow" }, h("div", { class: "panel" }, h("h1", {}, p.displayName), h("div", { class: "row" }, trustRow(p), h("span", { class: "badge" }, p.uid)),
     p.description && h("p", { class: "muted" }, p.description), p.shop && h("a", { class: "button", href: p.shop.shopUrl }, "Visit shop"))));
 }
 

@@ -1,3 +1,4 @@
+import { trustBadge } from "./partner/badges.js";
 import { state, api, h, money, pesosToMinor, date, label, ICON, toast, loading, empty, errorPanel, go, verifiedBadge, premiumBadge, statusBadge, form, say, copyText } from "./core.js";
 import { shopPromos, staffManager } from "./shoptools.js";
 import { ownerQrPanel } from "./qr.js";
@@ -44,7 +45,7 @@ export async function dashboardPage(show, shopId, section) {
     id: "shop", base, current: section, labels: Object.fromEntries(Object.entries(SHOP_INFO).map(([k, v]) => [k, v[0]])), groups: SHOP_GROUPS,
     title: "Shop dashboard", ariaLabel: "Shop dashboard", eyebrow: `${shop.name} · Shop dashboard`, heading: info ? info[0] : "Dashboard", sub: info && info[1],
     sideContext: h("div", { class: "side-context" }, h("b", {}, shop.name), h("span", {}, shop.uid)),
-    chips: [statusBadge(shop.status), shop.verified ? verifiedBadge() : null, shop.premium ? premiumBadge() : h("span", { class: "badge" }, "Free plan")],
+    chips: [statusBadge(shop.status), shop.verified ? verifiedBadge() : null, shop.is_official_partner ? trustBadge("partner") : null, shop.premium ? premiumBadge() : h("span", { class: "badge" }, "Free plan")],
     actions: [picker, shop.status === "active" && h("a", { class: "button sm ghost", href: `/shop/${shop.uid}` }, icon("external"), "Visit shop")],
     notices: [shop.status !== "active" && h("div", { class: "notice err" }, "This shop is suspended. You can view it but not change it.")]
   }, body);
@@ -491,6 +492,7 @@ async function oShops() {
   const { shops } = await api("/api/admin/shops"), post = (id, path, body) => act(() => api(`/api/admin/shops/${id}/${path}`, { method: "POST", body }), "Updated.");
   return h("div", { class: "stack" }, shops.length ? shops.map(s => h("article", { class: "item" }, h("div", { class: "row between" }, h("b", {}, s.name), h("span", { class: "row" }, statusBadge(s.status), s.verified ? verifiedBadge() : null, s.premium ? premiumBadge() : null)), h("div", { class: "muted small" }, `${s.uid} · owner ${s.owner_username} · ${s.category}`),
     h("div", { class: "row" }, h("button", { class: "button sm ghost", onclick: post(s.id, "verified", { verified: !s.verified }) }, s.verified ? "Remove Verified" : "Grant Verified"),
+      h("button", { class: "button sm ghost", onclick: act(() => api(`/api/partner/shops/${s.id}`, { method: "POST", body: { partner: !s.is_official_partner } }), "Updated.") }, s.is_official_partner ? "Revoke Official Partner" : "Make Official Partner"),
       h("button", { class: "button sm ghost", onclick: post(s.id, "premium-suspended", { suspended: !s.premium_suspended }) }, s.premium_suspended ? "Restore Premium" : "Suspend Premium"),
       h("button", { class: "button sm danger", onclick: post(s.id, "status", { status: s.status === "active" ? "suspended" : "active" }) }, s.status === "active" ? "Suspend shop" : "Reactivate shop")),
     productsBox(s.id))) : empty("No shops yet."));
