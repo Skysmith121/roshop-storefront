@@ -15,6 +15,7 @@ import * as Staff from "./staff";
 import * as Promos from "./promos";
 import * as Announcement from "./announcement";
 import * as PaymentQr from "./paymentQr";
+import { handleCustomerRobloxRoute } from "./roblox-gifting/customer-username-routes";
 import { processProofDeletions, housekeeping, processObjectCleanup } from "./retention";
 
 async function route(request: Request, env: Env): Promise<Response> {
@@ -57,6 +58,9 @@ async function route(request: Request, env: Env): Promise<Response> {
 async function authed(request: Request, env: Env, user: AuthUser, method: string, seg: string[]): Promise<Response> {
   const [, a, b, c, d, e] = seg, n = seg.length;
   const is = (m: string, ...parts: (string | null)[]) => method === m && n === parts.length + 1 && parts.every((p, i) => p === null || seg[i + 1] === p);
+
+  /* private Roblox username (own account only) */
+  { const r = await handleCustomerRobloxRoute(request, env, user, method, seg); if (r) return r; }
 
   /* applications */
   if (is("GET", "applications", "mine")) return Shops.myApplications(env, user);

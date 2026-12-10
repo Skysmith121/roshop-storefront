@@ -1,4 +1,5 @@
 import type { Env } from "./types";
+import { attachOnRegistration } from "./roblox-gifting/customer-username";
 import { json, error, id, makeUid, makePin, normalizePin, passwordHash, verifyPassword, upgradePasswordHash, dummyVerify, digest, createSession, clearSessionCookie, getCookie,
   validUsername, validUsernameFormat, USERNAME_HELP, validPassword, audit, rateLimit, clientKey, assertSameOrigin, looksLikeBot, readJson, cooldownRemaining, recordFailure, clearFailures } from "./security";
 
@@ -32,9 +33,10 @@ export async function register(request: Request, env: Env) {
     }
   }
   await audit(env, accountId, "account.register", "account", accountId);
+  const roblox = await attachOnRegistration(env, accountId, body.robloxUsername);   // optional, never blocks sign-up
   const cookie = await createSession(env, accountId);
   // The recovery PIN is returned exactly once; only its PBKDF2 hash is stored.
-  return json({ ok: true, uid, recoveryPin: pin.display }, 201, { "set-cookie": cookie });
+  return json({ ok: true, uid, recoveryPin: pin.display, roblox }, 201, { "set-cookie": cookie });
 }
 
 export async function login(request: Request, env: Env) {
