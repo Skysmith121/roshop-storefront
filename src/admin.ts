@@ -63,7 +63,7 @@ export async function overview(env: Env) {
 }
 
 export async function listShops(env: Env) {
-  const rows = await env.DB.prepare(`SELECT s.id,s.uid,s.name,s.category,s.status,s.premium_suspended,s.premium_until,s.premium_lifetime,s.is_official_partner,${premiumSql("s")} AS premium,p.verified,a.username AS owner_username
+  const rows = await env.DB.prepare(`SELECT s.id,s.uid,s.name,s.category,s.status,s.premium_suspended,s.premium_until,s.premium_lifetime,s.is_official_partner,${premiumSql("s")} AS premium,p.verified,p.visibility,a.username AS owner_username
     FROM shops s JOIN profiles p ON p.uid=s.uid JOIN accounts a ON a.id=s.owner_account_id ORDER BY s.created_at DESC LIMIT 300`).all();
   return json({ shops: rows.results });
 }

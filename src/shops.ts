@@ -108,7 +108,7 @@ const notFound = () => error("Shop not found.", 404);
 
 export async function listMyShops(env: Env, user: AuthUser) {
   const rows = await env.DB.prepare(`SELECT s.id,s.uid,s.name,s.description,s.category,s.status,s.icon,s.accent,s.accepting_orders,s.payment_instructions,s.proof_required,s.contact_details,s.premium_until,s.premium_lifetime,s.premium_suspended,
-    ${premiumSql("s")} AS premium, p.verified, s.is_official_partner,
+    ${premiumSql("s")} AS premium, p.verified, p.visibility, s.is_official_partner,
     EXISTS(SELECT 1 FROM shop_media m WHERE m.shop_id=s.id AND m.kind='logo') AS has_logo, EXISTS(SELECT 1 FROM shop_media m WHERE m.shop_id=s.id AND m.kind='banner') AS has_banner
     FROM shops s JOIN profiles p ON p.uid=s.uid WHERE s.owner_account_id=? ORDER BY s.created_at DESC`).bind(user.id).all();
   return json({ shops: rows.results, icons: ICONS, colors: COLORS, categories: CATEGORIES, r2: await r2Enabled(env) });
@@ -154,6 +154,24 @@ export async function updateSettings(request: Request, env: Env, user: AuthUser,
   await env.DB.prepare("UPDATE shops SET accepting_orders=?,payment_instructions=?,proof_required=?,updated_at=datetime('now') WHERE id=?").bind(b.acceptingOrders ? 1 : 0, instr, proofRequired ? 1 : 0, shopId).run();
   await audit(env, user.id, "shop.settings_update", "shop", shopId);
   return json({ ok: true });
+}
+
+/**
+ * Close & hide (owner only). Reuses the shop's existing profile visibility and order switch, so no new schema:
+ *  - hidden: profile visibility 'hidden' and accepting_orders off. The shop leaves every public listing and search, and its public page shows "unavailable".
+ *  - reopened: profile visibility back to 'public' and accepting_orders on.
+ * The owner keeps full access to the dashboard, products, settings and existing orders either way.
+ */
+export async function setVisibility(request: Request, env: Env, user: AuthUser, shopId: string) {
+  const s = await ownedShop(env, user, shopId, true); if (!s) return notFound();
+  const b = await readJson(request);
+  if (!b || typeof b.hidden !== "boolean") return error("Invalid request.");
+  await env.DB.batch([
+    env.DB.prepare("UPDATE profiles SET visibility=? WHERE uid=? AND entity_type='shop'").bind(b.hidden ? "hidden" : "public", s.uid),
+    env.DB.prepare("UPDATE shops SET accepting_orders=?,updated_at=datetime('now') WHERE id=?").bind(b.hidden ? 0 : 1, shopId)
+  ]);
+  await audit(env, user.id, b.hidden ? "shop.closed_hidden" : "shop.reopened", "shop", shopId);
+  return json({ ok: true, hidden: b.hidden, acceptingOrders: !b.hidden });
 }
 
 /* ================= Premium media (custom logo / banner) =================

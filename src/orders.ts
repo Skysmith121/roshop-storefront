@@ -29,7 +29,8 @@ const PRE_COMPLETION = ["pending", "awaiting_payment", "payment_review", "proces
 
 async function loadShopForOrder(env: Env, shopId: unknown) {
   if (typeof shopId !== "string") return null;
-  return env.DB.prepare("SELECT id,owner_account_id,accepting_orders,payment_instructions FROM shops WHERE id=? AND status='active'").bind(shopId).first<any>();
+  // A shop closed and hidden by its owner takes no orders, even from a stale cart or a direct API call.
+  return env.DB.prepare("SELECT s.id,s.owner_account_id,s.accepting_orders,s.payment_instructions FROM shops s JOIN profiles p ON p.uid=s.uid WHERE s.id=? AND s.status='active' AND p.visibility='public'").bind(shopId).first<any>();
 }
 
 export async function previewOrder(request: Request, env: Env, user: AuthUser) {
