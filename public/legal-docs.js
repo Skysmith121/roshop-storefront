@@ -32,7 +32,7 @@ export default {
     { title: "Buyer Guide: Browsing and Filtering Shops", blocks: [
       ["p", "The **Marketplace** page is the home page. Use it to find a shop that suits you:"],
       ["ul", [
-        "**Offerings:** choose **Robux via Plus** or **In-Game Gifting**, or leave it on **All offerings**. The two offering cards near the top of the page do the same thing.",
+        "**Offerings:** choose **Robux via Plus** or **In-Game Gifting**, or leave it on **All offerings**. Shops that offer both appear under either choice. The two offering cards near the top of the page do the same thing.",
         "**Search and sort:** search by shop name or words in the description, and sort by **Most completed orders** or **Newest**.",
         "**Show only:** switch on **Verified Shops** and/or **Premium Shops** to list only shops with those badges.",
         "**High-Rated Shops:** this shelf ranks shops by their number of completed orders. StoreFront does not have star ratings yet, so the completed-order record is the track record to compare.",
@@ -107,7 +107,7 @@ export default {
     { title: "Seller Guide: Applying and Setting Up a Shop", blocks: [
       ["p", "Anyone with an account can apply to sell. Each application is reviewed before a shop goes public."],
       ["ol", [
-        "Log in, choose **Sell on StoreFront** and answer the application assistant: shop name, offering (**Robux via Plus**, **In-Game Gifting**, or both described in your overview), description, a short overview of the products and your contact details. Check the summary and confirm. You receive a tracking reference starting with **APP-**.",
+        "Log in, choose **Sell on StoreFront** and answer the application assistant: shop name, offering (**Robux via Plus**, **In-Game Gifting** or **Both**), description, a short overview of the products and your contact details. Check the summary and confirm. You receive a tracking reference starting with **APP-**.",
         "Follow the application in **Your account**. Statuses are **Pending approval**, **Under review**, **Requires changes** (update and resubmit with the reviewer’s note), **Approved**, **Rejected** and **Withdrawn** (you can withdraw an application that is still open).",
         "When the application is approved, the shop is created and **My shops** opens its dashboard. Your account becomes a Shop Owner account.",
         "In **Shop profile**, set the shop name, description and offering, and choose a built-in logo and brand colour. Premium shops can add a custom logo and banner (see [Section 12](#s12)).",

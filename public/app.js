@@ -9,7 +9,7 @@ import { qrPanel, clearPayUi, prunePayUi } from "./qr.js";
 import { premiumPage, checkoutPage, premiumOrdersView, ordersSwitch } from "./premium.js";
 import { mountWidget, helpPage } from "./assistant/core/index.js";
 import { officialContact } from "./official-contact/contact.js";
-import { STEPS, CATS as ASSIST_CATS, validateAnswer } from "./assistant/applications/steps.js";
+import { STEPS, CATS as ASSIST_CATS, validateAnswer, showAnswer } from "./assistant/applications/steps.js";
 import { setChildren } from "./dom-safe.js";
 import { readSnapshot, writeSnapshot } from "./marketplace-cache.js";
 import { legalPage } from "./legal.js";
@@ -17,6 +17,7 @@ import { robloxUsernamePanel } from "./roblox-username.js";
 
 const app = document.querySelector("#app");
 // Single source of truth for offerings: the same list the application assistant uses (Robux via Plus, In-Game Gifting).
+// A shop that chose "Both" is returned by the server under either filter, so the chips stay as these two plus All offerings.
 const CATS = ASSIST_CATS;
 // nodesOnly drops null / undefined / false, which replaceChildren would otherwise print as the literal words "null" and "false".
 // setChildren names the missing selector ("#app") instead of throwing a raw null error.
@@ -426,7 +427,7 @@ async function applyPage(ref) {
   function ask() {
     if (i >= steps.length) return review();
     const st = steps[i]; bot(st.ask); input.replaceChildren();
-    if (st.type === "choice") return input.append(h("div", { class: "chips" }, st.options.map(c => h("button", { class: "chip", type: "button", onclick: () => answer(c) }, c))));
+    if (st.type === "choice") return input.append(h("div", { class: "chips choice", role: "group", "aria-label": st.name }, st.options.map(c => h("button", { class: "chip", type: "button", title: st.display ? st.display(c) : null, "aria-pressed": editing ? String(ans[st.key] === c) : null, onclick: () => answer(c) }, c))));
     const ctl = st.type === "long" ? h("textarea", { "aria-label": st.name, maxlength: st.max }) : h("input", { "aria-label": st.name, maxlength: st.max, autocomplete: "off" });
     if (ans[st.key] && editing) ctl.value = ans[st.key];
     input.append(h("form", { class: "stack", onsubmit: e => { e.preventDefault(); answer(ctl.value); } }, ctl, h("button", { class: "button", type: "submit" }, "Send")));
@@ -451,7 +452,7 @@ async function applyPage(ref) {
         bot("Done! Good luck with your shop.");
       } catch (err) { msg.className = "form-msg err"; msg.textContent = err.message; e.target.disabled = false; }
     } }, existing ? "Resubmit application" : "Confirm and submit");
-    input.replaceChildren(h("div", { class: "summary panel" }, steps.map(st => h("div", {}, h("b", {}, st.name), h("span", {}, ans[st.key] || "—"), h("button", { class: "button sm ghost", onclick: () => { editing = true; i = steps.indexOf(st); ask(); } }, "Edit")))), submit, msg);
+    input.replaceChildren(h("div", { class: "summary panel" }, steps.map(st => h("div", {}, h("b", {}, st.name), h("span", {}, showAnswer(st, ans[st.key]) || "—"), h("button", { class: "button sm ghost", onclick: () => { editing = true; i = steps.indexOf(st); ask(); } }, "Edit")))), submit, msg);
   }
   show(h("div", { class: "section stack narrow" }, h("h1", {}, existing ? "Update your application" : "Open a shop"), h("p", { class: "muted" }, "Our assistant will guide you. Applications are reviewed by the platform before a shop goes public."), h("div", { class: "panel" }, log, input)));
   ask();

@@ -35,9 +35,17 @@ export function h(tag, props, ...kids) {
 /** Only real nodes/strings belong in the DOM: null, undefined and false (from `cond && node`) must never render as text. */
 export const nodesOnly = list => list.flat(Infinity).filter(n => n != null && n !== false && n !== true);
 
-/** The only offerings the marketplace supports (must match CATEGORIES in src/shops.ts). */
+/** The two offerings the marketplace filters by (must match OFFERINGS in src/shops.ts). */
 export const OFFERINGS = ["Robux via Plus", "In-Game Gifting"];
-export const offeringBadge = c => c && OFFERINGS.includes(c) ? h("span", { class: "badge " + (c === OFFERINGS[0] ? "offer-robux" : "offer-gift") }, c) : null;
+/** Stored for a shop that sells both offerings; it shows up under either offering filter. */
+export const OFFERING_BOTH = "Both";
+/** Every offering a shop or application may choose (must match CATEGORIES in src/shops.ts). */
+export const OFFERING_CHOICES = [...OFFERINGS, OFFERING_BOTH];
+/** Readable name for a stored offering value ("Both" reads as "Robux via Plus & In-Game Gifting"). */
+export const offeringLabel = c => c === OFFERING_BOTH ? OFFERINGS.join(" & ") : String(c ?? "");
+const offerPill = c => h("span", { class: "badge " + (c === OFFERINGS[0] ? "offer-robux" : "offer-gift") }, c);
+export const offeringBadge = c => c === OFFERING_BOTH ? h("span", { class: "offer-pair", title: offeringLabel(c) }, OFFERINGS.map(offerPill))
+  : c && OFFERINGS.includes(c) ? offerPill(c) : null;
 
 export const money = n => "₱" + (n / 100).toLocaleString("en-PH", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 export const pesosToMinor = v => Math.round(parseFloat(v) * 100);

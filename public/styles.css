@@ -197,6 +197,8 @@ input[type=file]{padding:.5rem}
 .badge.ok{color:var(--ok);border-color:var(--ok-line);background:color-mix(in srgb,var(--ok) 12%,transparent)}.badge.warn{color:var(--warn);border-color:var(--warn-line);background:color-mix(in srgb,var(--warn) 12%,transparent)}.badge.bad{color:var(--bad);border-color:var(--bad-line);background:color-mix(in srgb,var(--bad) 12%,transparent)}
 .badge.offer-robux{color:var(--robux);border-color:var(--robux-line);background:var(--robux-bg)}
 .badge.offer-gift{color:var(--gift);border-color:var(--gift-line);background:var(--gift-bg)}
+/* a shop offering Both shows the two offering badges side by side, wrapping on narrow screens */
+.offer-pair{display:inline-flex;flex-wrap:wrap;gap:.35rem;max-width:100%}
 
 /* ---------- landing ---------- */
 .hero{container-type:inline-size;display:grid;gap:clamp(1.75rem,1.4rem + 1.4vw,2.5rem);padding:2.5rem 0 1.5rem}
@@ -250,6 +252,9 @@ input[type=file]{padding:.5rem}
 .chip{flex:none;border:1px solid var(--line);background:var(--surface);color:var(--text);border-radius:var(--pill);padding:.5rem 1rem;min-height:2.75rem;font:inherit;font-weight:600;cursor:pointer}
 .chip:hover{border-color:var(--accent)}
 .chip[aria-pressed=true]{background:var(--accent);border-color:var(--accent);color:var(--on-accent);font-weight:750}
+/* answer choices in the application assistant wrap and share the row instead of scrolling sideways */
+.chips.choice{flex-wrap:wrap;overflow:visible}
+.chips.choice .chip{flex:1 1 auto;min-width:0;overflow-wrap:anywhere}
 /* as many cards per row as fit at 17rem+ (rem = Aa size), so cards never get squeezed at large text sizes */
 .shops{display:grid;gap:1rem;grid-template-columns:repeat(auto-fill,minmax(min(100%,17rem),1fr))}
 .card{position:relative;display:flex;flex-direction:column;background:var(--surface);border:1px solid var(--line);border-radius:var(--r-lg);overflow:hidden;box-shadow:var(--shadow);transition:border-color .15s,transform .15s}
