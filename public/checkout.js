@@ -1,7 +1,7 @@
 // Checkout: instant browser estimate (Pyodide, with a plain-JS fallback) + Worker verification + reconfirmation.
 // The Worker is the only authority on prices, stock, discounts and totals; the estimate is for responsiveness only.
-import { state, api, h, money, toast, loading, errorPanel } from "./core.js";
-import { qrPanel, clearPayUi } from "./qr.js";
+import { state, api, h, money, toast, loading, errorPanel, go } from "./core.js";
+import { clearPayUi } from "./qr.js";
 
 /* ---------- global cart (one entry per shop) ---------- */
 const KEY = "sf_cart_v2";
@@ -86,9 +86,9 @@ export function mountCheckout(container, groups, onChange) {
     const open = S.filter(s => !s.result);
     body.replaceChildren(...S.map(s => {
       const q = s.verified || s.est, g = s.g;
+      // Payment details live on the order's own session page (/orders/<id>), never inline here.
       if (s.result) return h("div", { class: "panel" }, h("h2", {}, `${g.name} — order placed ✔`), h("p", {}, "Reference: ", h("b", {}, s.result.reference), s.result.replayed ? " (already placed)" : ""), h("p", {}, "Total: ", h("b", {}, money(s.result.totalMinor))),
-        h("div", { class: "notice" }, h("b", {}, "How to pay"), h("p", { class: "small" }, s.result.paymentInstructions || "This shop has not added payment instructions yet. Contact the shop using the details on its profile.")),
-        s.result.paymentQr && (s.qr ??= qrPanel({ orderId: s.result.orderId, qr: s.result.paymentQr, shopName: g.name })));   // built once and reused on redraw, so an opened QR stays open
+        h("a", { class: "button", href: `/orders/${s.result.orderId}` }, "Open order and pay"));
       return h("div", { class: "panel" }, h("h2", {}, g.name),
         ...g.lines.map(l => h("div", { class: "row between" }, h("span", {}, `${l.qty} × ${l.name}`), h("span", {}, money(l.price * l.qty)))),
         q ? [h("div", { class: "row between" }, h("span", { class: "muted" }, "Subtotal"), h("span", {}, money(q.subtotal ?? q.subtotalMinor))),
@@ -129,6 +129,8 @@ export function mountCheckout(container, groups, onChange) {
     }
     draw(); onChange?.(S);
     if (changedNow) toast("A price changed. Please review the updated total and confirm again.", true);
+    // A single placed order opens its dedicated order session right away; several orders (multi-shop cart) each link to theirs above.
+    else if (S.length === 1 && S[0].result?.orderId) go(`/orders/${S[0].result.orderId}`);
   }
 
   container.replaceChildren(body); draw();

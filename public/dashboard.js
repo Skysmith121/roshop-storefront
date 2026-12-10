@@ -145,8 +145,14 @@ const ORDER_FILTERS = [
 export async function orders(shop, _meta, _base, perms) {
   const { orders: list } = await (_meta?.ordersP || api(`/api/shops/${shop.id}/orders`));
   const may = s => !perms || (shop.status === "active" && (s === "refunded" ? perms.has("orders_refund") : perms.has("orders_update")));
-  const set = (id, status, ask) => h("button", { class: "button sm" + (["cancelled", "rejected", "refunded"].includes(status) ? " danger" : ""), onclick: act(async () => { if (ask && !confirm(ask)) throw new Error("Cancelled."); await api(`/api/orders/${id}/status`, { method: "POST", body: { status } }); }, "Order updated.") }, label(status === "processing" ? "Confirm payment" : status));
-  const buttons = o => ({ awaiting_payment: ["processing", "rejected", "cancelled"], pending: ["processing", "rejected", "cancelled"], payment_review: ["processing", "rejected", "cancelled"], processing: ["completed", "cancelled"], completed: ["refunded"] }[o.status] || []).filter(may).map(s => set(o.id, s, ["cancelled", "rejected", "refunded"].includes(s) ? `Mark this order as ${s}?` : null));
+  // "Completed / Delivered" only records that the shop delivered; the order closes when the buyer confirms receipt in the order session.
+  const set = (id, status, ask) => h("button", { class: "button sm" + (["cancelled", "rejected", "refunded"].includes(status) ? " danger" : ""), onclick: act(async () => { if (ask && !confirm(ask)) throw new Error("Cancelled."); await api(`/api/orders/${id}/status`, { method: "POST", body: { status } }); }, status === "completed" ? "Marked delivered. Waiting for the buyer." : "Order updated.") },
+    status === "processing" ? "Confirm payment" : status === "completed" ? "Completed / Delivered" : label(status));
+  const delivered = o => o.status === "processing" && !!o.completed_at;
+  const buttons = o => [h("a", { class: "button sm ghost", href: `/orders/${o.id}` }, ["completed", "cancelled", "rejected", "refunded"].includes(o.status) ? "View" : "Open session"),
+    ...({ awaiting_payment: ["processing", "rejected", "cancelled"], pending: ["processing", "rejected", "cancelled"], payment_review: ["processing", "rejected", "cancelled"], processing: delivered(o) ? ["cancelled"] : ["completed", "cancelled"], completed: ["refunded"] }[o.status] || []).filter(may)
+      .map(s => set(o.id, s, ["cancelled", "rejected", "refunded"].includes(s) ? `Mark this order as ${s}?` : s === "completed" ? "Mark this order as delivered? The buyer will be asked to confirm receipt." : null))];
+  const badgeFor = o => delivered(o) ? h("span", { class: "badge warn" }, "Delivered, awaiting buyer") : statusBadge(o.status);
   if (!list.length) return empty("No orders yet.", "New orders from customers will show up here.");
   const want = new URLSearchParams(location.search).get("status");
   let cur = ORDER_FILTERS.some(f => f[0] === want) ? want : "all", q = "";
@@ -157,7 +163,7 @@ export async function orders(shop, _meta, _base, perms) {
     filter.refresh();
     const test = ORDER_FILTERS.find(f => f[0] === cur)[2], needle = q.trim().toLowerCase();
     const rows = list.filter(test).filter(o => !needle || o.reference.toLowerCase().includes(needle) || String(o.customer_username || "").toLowerCase().includes(needle))
-      .map(o => ({ cells: [h("b", {}, o.reference), o.customer_username, date(o.created_at), h("b", {}, money(o.total_minor)), statusBadge(o.status)], actions: buttons(o), detail: () => orderDetail(o), detailLabel: "Details" }));
+      .map(o => ({ cells: [h("b", {}, o.reference), o.customer_username, date(o.created_at), h("b", {}, money(o.total_minor)), badgeFor(o)], actions: buttons(o), detail: () => orderDetail(o), detailLabel: "Details" }));
     results.replaceChildren(dataTable(["Order", "Customer", "Placed", "Total", "Status"], rows, "No orders match this filter."));
   };
   draw();

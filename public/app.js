@@ -15,6 +15,7 @@ import { readSnapshot, writeSnapshot } from "./marketplace-cache.js";
 import { legalPage } from "./legal.js";
 import { robloxUsernamePanel } from "./roblox-username.js";
 import { loadShopServices } from "./services-shop.js";
+import { orderSessionPage, stopOrderSession } from "./order-session.js";
 
 const app = document.querySelector("#app");
 // Single source of truth for offerings: the same list the application assistant uses (Robux via Plus, In-Game Gifting).
@@ -90,12 +91,13 @@ state.refreshMe = async () => { await loadMe(); renderNav(); };
 const routes = [
   [/^\/$/, home], [/^\/shop\/(RS[A-Z0-9]{10})$/, shopPage], [/^\/profile\/(.+)$/, profilePage],
   [/^\/login$/, loginPage], [/^\/register$/, registerPage], [/^\/recover$/, recoverPage], [/^\/account$/, accountPage],
-  [/^\/apply(?:\/(APP-[A-Z0-9]+))?$/, applyPage], [/^\/orders$/, ordersPage], [/^\/premium$/, () => premiumPage(show)], [/^\/premium\/checkout\/(pcs_[a-f0-9]{32})$/, sid => checkoutPage(show, sid)], [/^\/notifications$/, () => state.me ? notificationsPage(show) : needLogin()], [/^\/cart$/, () => cartPage(show)], [/^\/help$/, () => helpPage(show)], [/^\/setup$/, setupPage],
+  [/^\/apply(?:\/(APP-[A-Z0-9]+))?$/, applyPage], [/^\/orders$/, ordersPage], [/^\/orders\/(ord_[A-Za-z0-9]{8,64})$/, id => orderSessionPage(show, id)], [/^\/premium$/, () => premiumPage(show)], [/^\/premium\/checkout\/(pcs_[a-f0-9]{32})$/, sid => checkoutPage(show, sid)], [/^\/notifications$/, () => state.me ? notificationsPage(show) : needLogin()], [/^\/cart$/, () => cartPage(show)], [/^\/help$/, () => helpPage(show)], [/^\/setup$/, setupPage],
   // Documentation, Terms of Use and Privacy Policy (content in legal-docs.js, legal-terms.js, legal-privacy.js; the longer names are accepted too).
   [/^\/(?:docs|documentation)$/, () => legalPage(show, "docs")], [/^\/(?:terms|terms-of-use)$/, () => legalPage(show, "terms")], [/^\/(?:privacy|privacy-policy)$/, () => legalPage(show, "privacy")],
   [/^\/dashboard(?:\/([^/]+))?(?:\/([a-z]+))?$/, (a, b) => dashboardPage(show, a, b)], [/^\/owner(?:\/([a-z]+))?$/, a => ownerPage(show, a)], [/^\/staff(?:\/([^/]+))?(?:\/([a-z]+))?$/, (a, b) => staffPage(show, a, b)]
 ];
 state.render = async () => {
+  stopOrderSession();   // leaving an order session closes its live connection and timers
   renderNav(); refreshUnread(); setChildren("#subnav", [], { optional: true }); show(loading()); syncDock(); window.scrollTo(0, 0); document.title = "RoShop StoreFront";
   const path = location.pathname.replace(/\/+$/, "") || "/";
   for (const [re, fn] of routes) {
@@ -634,7 +636,9 @@ async function ordersPage() {
         howToPay(o),
         o.payment_qr && qrPanel({ orderId: o.id, qr: o.payment_qr, shopName: o.shop_name }),
         canProof && proofBox(o)),
-      h("div", { class: "row" }, h("a", { class: "button sm ghost", href: "/help?order=" + o.reference }, "Get help"), h("a", { class: "button sm ghost", href: "/help?topic=payments" }, "Payment help")),
+      o.status === "processing" && o.completed_at && h("div", { class: "notice warn small", role: "status" }, h("b", {}, "Delivered — waiting for your confirmation. "), "Open the order to confirm you received it."),
+      h("div", { class: "row" }, h("a", { class: "button sm", href: `/orders/${o.id}` }, ["completed", "cancelled", "rejected", "refunded"].includes(o.status) ? "View order" : "Open order session"),
+        h("a", { class: "button sm ghost", href: "/help?order=" + o.reference }, "Get help"), h("a", { class: "button sm ghost", href: "/help?topic=payments" }, "Payment help")),
       paying && h("div", { class: "order-cancel" }, h("button", { class: "button sm danger", onclick: async () => { if (!confirm("Cancel this order?")) return; try { await api(`/api/orders/${o.id}/status`, { method: "POST", body: { status: "cancelled" } }); toast("Order cancelled."); state.render(); } catch (e) { toast(e.message, true); } } }, "Cancel order")));
   };
   show(h("div", { class: "section stack" }, h("h1", {}, "My orders"), ordersSwitch("orders"), orders.length ? orders.map(item) : empty("You have not placed any orders yet.", "Orders you place will show up here.")));

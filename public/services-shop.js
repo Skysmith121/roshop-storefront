@@ -2,7 +2,7 @@
 // Reads the existing public endpoints (GET /api/marketplace/shops/:uid/services/robux-plus and .../in-game-gifting) and places orders with
 // POST /api/orders/service. The Worker decides every price and checks stock, so what is shown here is only what the customer saw.
 // Product carts are not touched: the shop page asks this module for its count and total and adds them to the sticky bar.
-import { h, money, toast, offeringBadge, nodesOnly } from "./core.js";
+import { h, money, toast, offeringBadge, nodesOnly, go } from "./core.js";
 import { request, newKey, rbx } from "./services-api.js";
 import { qrPanel, clearPayUi } from "./qr.js";
 
@@ -248,7 +248,9 @@ export async function loadShopServices({ uid, shopName, acceptingOrders, isOwner
         const r = await request("/api/orders/service", { method: "POST", body });
         st.result = r; clearPayUi();
         if (kind === "robux") sel.tierId = null; else { sel.items = {}; sel.expId = null; }
-        changed(); reload();   // fresh stock and prices after the order
+        changed();
+        if (r.orderId) { go(`/orders/${r.orderId}`); return; }   // the order continues on its dedicated session page (payment, chat, delivery)
+        reload();   // fresh stock and prices after the order
       } catch (e) {
         const code = e.data?.code;
         if (e.status === 409 && ["TIER_CHANGED", "TOTAL_CHANGED", "TIER_UNAVAILABLE", "ITEM_UNAVAILABLE", "OUT_OF_STOCK", "EXPERIENCE_UNAVAILABLE"].includes(code)) {
