@@ -12,6 +12,10 @@ const CLOSE_ORDER_CLOSED = 4100, CLOSE_SESSION_EXPIRED = 4200;
 const PAYING = ["pending", "awaiting_payment", "payment_review"];
 const ENDED = { cancelled: "Cancelled", rejected: "Rejected", refunded: "Refunded" };
 const PROOF_TYPES = ["image/jpeg", "image/png", "image/webp", "application/pdf"], PROOF_MAX = 3 * 1024 * 1024;
+const PROOF_EXT = /\.(jpe?g|png|webp|pdf)$/i;
+const HIDDEN_GRACE_MS = 20_000;          // a file picker or camera briefly hides the tab on phones; only a longer absence closes the live connection
+/** Phones often report an empty or unusual MIME type for gallery photos. The Worker checks the real file content, so the browser only screens obvious mismatches. */
+const acceptable = f => PROOF_TYPES.includes(f.type) || (!f.type || f.type === "image/jpg" || f.type === "application/octet-stream") && PROOF_EXT.test(f.name || "") || (!f.type && !f.name);
 
 let current = null;
 /** Called by the router before any page renders, so leaving the order view always closes its connection and timers. */
@@ -42,7 +46,7 @@ export async function orderSessionPage(show, orderId) {
 }
 
 function mount(show, orderId, snap) {
-  const S = { snap, session: null, chat: [], presence: null, conn: "off", note: "", stopped: false };
+  const S = { snap, session: null, chat: [], presence: null, conn: "off", note: "", stopped: false, uploads: new Map(), mainSig: "" };
   const base = `/api/orders/${encodeURIComponent(orderId)}`;
   document.title = `Order ${snap.reference} — RoShop StoreFront`;
 
@@ -74,7 +78,15 @@ function mount(show, orderId, snap) {
           h("p", { class: "muted" }, shopSide ? `Placed by ${s.customer} at ${s.shop.name}` : `From ${s.shop.name}`)),
         h("span", { class: "badge osn-stage " + st.tone }, st.text)));
     track.replaceChildren(progress(s));
-    main.replaceChildren(...[closedBanner(s), summary(s), s.role === "buyer" ? buyerPanel(s) : shopPanel(s), deliveryProofs(s)].filter(Boolean));
+    // The order column is rebuilt only when what it shows has changed. A live push that changes nothing (for example a reconnect after the
+    // phone's file picker hid the tab) must never wipe a file the person has just chosen.
+    const now = Date.now(), cap = S.session?.expiresAt ?? Infinity;
+    const sig = JSON.stringify([s.status, s.paymentStatus, s.ownerCompleted, s.buyerReceived, s.closed, s.awaitingPrice, s.totalMinor, s.paymentProofCount,
+      (s.payment?.proofs || []).map(p => p.id), s.payment?.proofsEnabled, s.can, (s.deliveryProofs || []).filter(p => Math.min(p.expiresAt, cap) > now).map(p => [p.id, Math.min(p.expiresAt, cap)])]);
+    if (sig !== S.mainSig) {
+      S.mainSig = sig;
+      main.replaceChildren(...[closedBanner(s), summary(s), s.role === "buyer" ? buyerPanel(s) : shopPanel(s), deliveryProofs(s)].filter(Boolean));
+    }
     paintLive();
     tick();
   }
@@ -124,7 +136,7 @@ function mount(show, orderId, snap) {
       h("p", { class: "osn-instructions" }, pay.instructions || "This shop has not added payment instructions yet. Use the chat to ask how to pay."),
       pay.qr && (S.qr ??= qrPanel({ orderId, qr: pay.qr, shopName: s.shop.name })),
       pay.proofs?.length ? h("p", { class: "small" }, pay.proofs.length === 1 ? "1 payment proof submitted. The shop will review it." : `${pay.proofs.length} payment proofs submitted. The shop will review them.`) : null,
-      canProof && uploader({ label: s.status === "payment_review" ? "Add another payment proof" : pay.proofRequired ? "Upload your payment proof (required)" : "Upload your payment proof (optional)",
+      canProof && uploader("payment", { label: s.status === "payment_review" ? "Add another payment proof" : pay.proofRequired ? "Upload your payment proof (required)" : "Upload your payment proof (optional)",
         send: f => { const fd = new FormData(); fd.append("orderId", orderId); fd.append("file", f); return api("/api/payment-proofs", { method: "POST", form: fd }).then(() => clearPayUi()); },
         done: "Proof uploaded. The shop will review it." }),
       h("div", { class: "row" }, actionBtn("Cancel order", "cancelled", { sm: true, danger: true, ask: "Cancel this order?", done: "Order cancelled." })));
@@ -149,7 +161,7 @@ function mount(show, orderId, snap) {
       return h("div", { class: "panel" }, h("h2", {}, s.ownerCompleted ? "Delivered — waiting for buyer confirmation" : "Deliver this order"),
         s.ownerCompleted ? h("p", { class: "small" }, "You marked this order delivered. It stays open until the buyer confirms they received it.")
           : h("p", { class: "small" }, "When the buyer has their order, mark it delivered. The order closes once the buyer confirms receipt."),
-        pay.proofsEnabled && uploader({ label: "Send a delivery proof to the buyer", hint: "The buyer sees it right away. It is removed automatically after 1 hour.",
+        pay.proofsEnabled && uploader("delivery", { label: "Send a delivery proof to the buyer", hint: "The buyer sees it right away. It is removed automatically after 1 hour.",
           send: f => { const fd = new FormData(); fd.append("file", f); return api(`${base}/delivery-proof`, { method: "POST", form: fd }); }, done: "Delivery proof sent." }),
         h("div", { class: "row" }, !s.ownerCompleted && actionBtn("Completed / Delivered", "completed", { ask: "Mark this order as delivered? The buyer will be asked to confirm receipt.", done: "Marked delivered. Waiting for the buyer." }),
           actionBtn("Cancel order", "cancelled", { sm: true, danger: true, ask: "Cancel this order?", done: "Order cancelled." })));
@@ -176,27 +188,42 @@ function mount(show, orderId, snap) {
     return a;
   }
 
-  function uploader({ label, hint, send, done }) {
+  /** One uploader per kind, kept across repaints so a chosen file survives live updates. */
+  function uploader(key, opts) {
+    const kept = S.uploads.get(key);
+    if (kept) { kept.setLabel(opts.label); return kept.el; }
+    const made = buildUploader(opts);
+    S.uploads.set(key, made);
+    return made.el;
+  }
+  function buildUploader({ label, hint, send, done }) {
     let file = null;
     const msg = h("p", { class: "form-msg", role: "status", "aria-live": "polite" });
     const nameEl = h("span", { class: "small" });
     const btn = h("button", { class: "button sm", type: "button", disabled: true }, "Upload");
-    const pick = h("input", { type: "file", class: "proof-input", accept: PROOF_TYPES.join(","), "aria-label": label });
+    const titleEl = h("b", {}, label);
+    const pick = h("input", { type: "file", class: "proof-input", accept: "image/jpeg,image/png,image/webp,application/pdf,.jpg,.jpeg,.png,.webp,.pdf", "aria-label": label });
     pick.addEventListener("change", () => {
-      const f = pick.files[0]; file = null; btn.disabled = true; nameEl.textContent = "";
-      if (!f) return;
-      if (!PROOF_TYPES.includes(f.type)) { msg.className = "form-msg err"; msg.textContent = "Use a JPEG, PNG, WebP or PDF."; return; }
+      const f = pick.files[0];
+      if (!f) return;                                  // picker dismissed: keep whatever was chosen before
+      file = null; btn.disabled = true; nameEl.textContent = "";
+      if (!acceptable(f)) { msg.className = "form-msg err"; msg.textContent = "Use a JPEG, PNG, WebP or PDF."; return; }
       if (f.size > PROOF_MAX) { msg.className = "form-msg err"; msg.textContent = `That file is ${kb(f.size)}. The limit is 3 MB.`; return; }
       file = f; btn.disabled = S.snap.closed; nameEl.textContent = `${f.name} (${kb(f.size)})`; msg.textContent = "";
     });
     btn.addEventListener("click", async () => {
       if (!file) return;
       activity(); btn.disabled = true; msg.className = "form-msg"; msg.textContent = "Uploading…";
-      try { await send(file); toast(done); await refresh(); }
+      try {
+        await send(file);
+        file = null; pick.value = ""; nameEl.textContent = ""; msg.className = "form-msg good"; msg.textContent = done;
+        toast(done); await refresh();
+      }
       catch (e) { btn.disabled = false; msg.className = "form-msg err"; msg.textContent = e.message; }
     });
-    return h("div", { class: "proof-box stack" }, h("label", { class: "proof-zone" }, h("b", {}, label), h("small", { class: "muted" }, hint || "JPEG, PNG, WebP or PDF, up to 3 MB"), pick),
+    const el = h("div", { class: "proof-box stack" }, h("label", { class: "proof-zone" }, titleEl, h("small", { class: "muted" }, hint || "JPEG, PNG, WebP or PDF, up to 3 MB"), pick),
       h("div", { class: "row" }, nameEl, btn), msg);
+    return { el, setLabel: t => { titleEl.textContent = t; pick.setAttribute("aria-label", t); } };
   }
 
   async function setStatus(btn, status, ask, done) {
@@ -340,7 +367,12 @@ function mount(show, orderId, snap) {
   }
 
   const onAct = () => activity();
-  const onVis = () => { if (document.hidden) disconnect("hidden"); else { activity(); tick(); } };
+  let hideT = 0;
+  const onVis = () => {
+    clearTimeout(hideT);
+    if (document.hidden) hideT = setTimeout(() => { if (document.hidden) disconnect("hidden"); }, HIDDEN_GRACE_MS);
+    else { activity(); tick(); }
+  };
   const onHide = () => disconnect("hidden");
   for (const ev of ["click", "keydown", "pointerdown", "focusin"]) document.addEventListener(ev, onAct, true);
   window.addEventListener("focus", onAct);
@@ -353,7 +385,7 @@ function mount(show, orderId, snap) {
     window.removeEventListener("focus", onAct);
     document.removeEventListener("visibilitychange", onVis);
     window.removeEventListener("pagehide", onHide);
-    clearTimeout(tickT);
+    clearTimeout(tickT); clearTimeout(hideT);
   }
 
   if (!snap.liveEnabled && !snap.closed) S.conn = "unavailable";
