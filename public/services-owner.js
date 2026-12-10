@@ -22,6 +22,24 @@ const pesoToMinor = v => {
   const minor = Number(m[1]) * 100 + Number((m[2] ?? "").padEnd(2, "0") || 0);
   return Number.isSafeInteger(minor) && minor <= MAX_PRICE_MINOR ? minor : null;
 };
+// In-Game Gifting rate. The owner works in pesos per 1 Robux (for example 0.45). The Worker stores it, unchanged, as whole centavos per 1,000 Robux
+// (rateMinorPer1000Robux) and prices an item as ceil(robuxPrice × rate / 1000) centavos, which is robuxPrice × the per-Robux rate rounded up to the next centavo.
+// pesos per Robux × 100,000 = centavos per 1,000 Robux, so up to 5 decimal places convert exactly.
+// Two decimals (0.45) are what shops normally use and the screen recommends them; the lowest rate is ₱0.01 per Robux.
+const RATE_SCALE = 100_000;
+const MIN_RATE_STORED = 1_000;   // the lowest rate a shop can set: ₱0.01 per Robux
+const perRobuxToStored = v => {
+  const m = /^(\d*)(?:\.(\d{1,5}))?$/.exec(String(v ?? "").replace(/[,\s₱]/g, ""));
+  if (!m || (!m[1] && !m[2])) return null;
+  const n = Number(m[1] || 0) * RATE_SCALE + Number((m[2] ?? "").padEnd(5, "0") || 0);
+  return Number.isSafeInteger(n) && n <= MAX_RATE_MINOR ? n : null;
+};
+const storedToPerRobux = n => {
+  if (!n || n < 1) return "";
+  const frac = String(n % RATE_SCALE).padStart(5, "0").replace(/0+$/, "").padEnd(2, "0");
+  return `${Math.floor(n / RATE_SCALE)}.${frac}`;
+};
+const giftEstimate = (robux, stored) => (stored >= 1 ? Math.ceil((robux * stored) / 1000) : null);
 const fill = (el, ...kids) => el.replaceChildren(...nodesOnly(kids));   // never prints null / false as text
 const badge = (text, tone = "") => h("span", { class: "badge" + (tone ? " " + tone : "") }, text);
 const guard = (shop) => { if (shop.status !== "active") throw new Error("This shop is suspended. You can view it but not change it."); };
@@ -191,23 +209,34 @@ export async function giftingPage(shop) {
 
   /* ---- 1. settings ---- */
   const s = gift.settings;
+  const preview = h("p", { class: "muted small", role: "status", "aria-live": "polite" });
+  const showPreview = v => {
+    const raw = String(v ?? "").trim(), stored = raw === "" ? 0 : perRobuxToStored(raw);
+    preview.textContent = stored === null ? "Enter your rate in pesos per Robux, for example 0.45."
+      : stored === 0 ? "Enter your rate to see example prices."
+      : stored < MIN_RATE_STORED ? "The lowest rate is ₱0.01 per Robux."
+      : `For example: a 100 Robux item costs ${money(giftEstimate(100, stored))} and a 1,000 Robux item costs ${money(giftEstimate(1000, stored))}.` + (stored % MIN_RATE_STORED ? " Two decimals are recommended." : "");
+  };
+  showPreview(storedToPerRobux(s.rateMinorPer1000Robux));
   settingsBox.append(h("section", { class: "ws-card stack" }, h("h2", {}, "Gifting settings"),
-    h("p", { class: "muted small" }, "Your price is worked out from one rate: how much you charge per 1,000 Robux. Each item’s price is its Robux price times that rate, rounded up to the next centavo."),
+    h("p", { class: "muted small" }, "Your price is worked out from one rate: how much you charge for 1 Robux. Each item’s price is its Robux price × that rate (for example 0.45), rounded up to the next centavo."),
     form([
       { name: "enabled", label: "Show In-Game Gifting on my shop page", type: "checkbox", value: s.enabled },
-      { name: "rate", label: "Your rate: ₱ per 1,000 Robux", type: "number", value: s.rateMinorPer1000Robux ? (s.rateMinorPer1000Robux / 100).toFixed(2) : "", hint: "Set this before turning the service on.", attrs: { min: "0", step: "0.01", inputmode: "decimal" } },
+      { name: "rate", label: "Your rate: ₱ per Robux", type: "number", value: storedToPerRobux(s.rateMinorPer1000Robux), hint: "Two decimals are recommended, for example 0.45 means ₱0.45 for every Robux. The lowest rate is 0.01. Set this before turning the service on.", attrs: { min: "0.01", step: "any", inputmode: "decimal", oninput: e => showPreview(e.target.value) } },
       { name: "mode", label: "How the final price is set", type: "select", value: s.pricingMode, options: [["staff_confirmed", "Staff confirm the final price after the order is placed"], ["estimated", "The estimate is the final price"]] },
       { name: "disclaimer", label: "Show a note that prices can differ by region", type: "checkbox", value: s.showRegionalPricingDisclaimer },
       { name: "note", label: "Note for customers (optional)", value: s.note, attrs: { maxlength: "600" } }
     ], "Save settings", async d => {
       guard(shop);
-      const rate = String(d.rate ?? "").trim() === "" ? 0 : pesoToMinor(d.rate);
-      if (rate === null || rate > MAX_RATE_MINOR) throw new Error("Enter your rate in pesos, for example 150.00.");
+      const raw = String(d.rate ?? "").trim(), rate = raw === "" ? 0 : perRobuxToStored(raw);
+      if (rate === null) throw new Error("Enter your rate in pesos per Robux, for example 0.45.");
+      if (raw !== "" && rate < MIN_RATE_STORED) throw new Error("The lowest rate is ₱0.01 per Robux.");
+      if (d.enabled && rate < 1) throw new Error("Set your rate (₱ per Robux) before turning In-Game Gifting on.");
       const note = clean(d.note);
       if (note.length > 600) throw new Error("The note can be up to 600 characters.");
       await request(gBase, { method: "PUT", body: { enabled: !!d.enabled, rateMinorPer1000Robux: rate, pricingMode: d.mode, showRegionalPricingDisclaimer: !!d.disclaimer, note } });
       toast("Settings saved."); await reloadItems();
-    }, { class: "stack" })));
+    }, { class: "stack" }), preview));
 
   /* ---- 2. supported games ---- */
   const statusBadge = e => e.status === "live" ? badge("Live", "ok") : e.status === "capped" ? badge("Over your limit, not shown", "warn") : badge("Hidden");
