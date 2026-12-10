@@ -206,7 +206,7 @@ export async function updatePlatformPromo(request: Request, env: Env, user: Auth
 }
 
 /* ================= Customer side: evaluate and redeem ================= */
-export type PromoResult = { ok: true; promoId: string; code: string; label: string; saving: number } | { ok: false; message: string };
+export type PromoResult = { ok: true; promoId: string; code: string; label: string; saving: number; scope: "shop" | "platform" } | { ok: false; message: string };
 const NOT_VALID = "That promo code is not valid for this order.";
 
 /** Read-only check used for previews and before an order is created. The authoritative check is reserveRedemption. */
@@ -237,7 +237,7 @@ export async function evaluate(env: Env, o: { shopId: string; customerId: string
   if (o.subtotal < p.min_purchase_minor) return { ok: false, message: `Spend at least ₱${(p.min_purchase_minor / 100).toFixed(2)} to use that promo code.` };
   const saving = p.kind === "percent" ? Math.floor(o.remaining * p.amount / 100) : Math.min(p.amount, o.remaining);
   if (!(saving > 0)) return { ok: false, message: "That promo code does not reduce this order." };
-  return { ok: true, promoId: p.id, code: p.code, label: p.label, saving };
+  return { ok: true, promoId: p.id, code: p.code, label: p.label, saving, scope: p.scope === "platform" ? "platform" : "shop" };
 }
 
 /** Atomic: the insert only happens if the code is still active, in date, under its overall limit and under this customer's limit. */

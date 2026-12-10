@@ -8,11 +8,11 @@ import { qrInfo, qrInfoByShopUid, type QrInfo } from "./paymentQr";
 import { pushOrderSession } from "./order-session";
 
 /** Applies an optional promo code AFTER the existing shop discount and loyalty benefit (neither is recalculated). Returns the adjusted quote plus the promo outcome. */
-async function withPromo<Q extends { subtotal: number; discount: number; total: number; breakdown: { type: string; label: string; amountMinor: number }[] }>(env: Env, shopId: string, customerId: string, q: Q, rawCode: unknown): Promise<{ q: Q; promo: Promos.PromoResult | null }> {
+async function withPromo<Q extends { subtotal: number; discount: number; total: number; breakdown: { type: string; label: string; amountMinor: number; scope?: string; code?: string }[] }>(env: Env, shopId: string, customerId: string, q: Q, rawCode: unknown): Promise<{ q: Q; promo: Promos.PromoResult | null }> {
   if (typeof rawCode !== "string" || !rawCode.trim()) return { q, promo: null };
   const r = await Promos.evaluate(env, { shopId, customerId, rawCode, subtotal: q.subtotal, remaining: q.total });
   if (!r.ok) return { q, promo: r };
-  const adjusted = { ...q, discount: q.discount + r.saving, total: q.total - r.saving, breakdown: [...q.breakdown, { type: "promo", label: `Code ${r.code}`, amountMinor: r.saving }] };
+  const adjusted = { ...q, discount: q.discount + r.saving, total: q.total - r.saving, breakdown: [...q.breakdown, { type: "promo", scope: r.scope, code: r.code, label: `Code ${r.code}`, amountMinor: r.saving }] };
   return { q: adjusted as Q, promo: r };
 }
 
@@ -42,7 +42,7 @@ export async function previewOrder(request: Request, env: Env, user: AuthUser) {
   if ("error" in base) return error(base.error as string, 409);
   const { q, promo } = await withPromo(env, shop.id, user.id, base, b.promoCode);
   return json({ subtotalMinor: q.subtotal, discountMinor: q.discount, totalMinor: q.total, breakdown: q.breakdown, currency: "PHP", acceptingOrders: !!shop.accepting_orders,
-    ...(promo ? { promo: promo.ok ? { valid: true, code: promo.code } : { valid: false, message: promo.message } } : {}) });
+    ...(promo ? { promo: promo.ok ? { valid: true, code: promo.code, scope: promo.scope, label: promo.label, savingMinor: promo.saving } : { valid: false, message: promo.message } } : {}) });
 }
 
 const KEY = /^[A-Za-z0-9_-]{8,80}$/;
