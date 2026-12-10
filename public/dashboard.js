@@ -39,10 +39,10 @@ export async function dashboardPage(show, shopId, section) {
   if (!meta.shops.length) return gate({ title: "Sell on RoShop StoreFront", text: "You do not own a shop yet. Apply and the Platform Owner will review your application.", a: h("a", { class: "button", href: "/apply" }, "Apply for a shop") });
   const shop = meta.shops.find(s => s.id === shopId);
   if (!shop || !section) return go(`/dashboard/${(shop || meta.shops[0]).id}/${section || "overview"}`, true);
-  const base = `/dashboard/${shop.id}`, body = h("div", { class: "stack" }, loading()), info = SHOP_INFO[section];
+  const base = `/dashboard/${shop.id}`, body = h("div", { class: "stack" }, loading()), pages = { ...SHOP_INFO, upgrade: [shop.premium ? (shop.premium_lifetime ? "Your Plan" : "Extend Plan") : "Upgrade Plan", SHOP_INFO.upgrade[1]] }, info = pages[section];
   const picker = meta.shops.length > 1 && h("select", { "aria-label": "Choose shop", onchange: e => go(`/dashboard/${e.target.value}/${section}`) }, meta.shops.map(s => h("option", { value: s.id, selected: s.id === shop.id }, s.name)));
   const shell = workspaceShell({
-    id: "shop", base, current: section, labels: Object.fromEntries(Object.entries(SHOP_INFO).map(([k, v]) => [k, v[0]])), groups: SHOP_GROUPS,
+    id: "shop", base, current: section, labels: Object.fromEntries(Object.entries(pages).map(([k, v]) => [k, v[0]])), groups: SHOP_GROUPS,
     title: "Shop dashboard", ariaLabel: "Shop dashboard", eyebrow: `${shop.name} · Shop dashboard`, heading: info ? info[0] : "Dashboard", sub: info && info[1],
     sideContext: h("div", { class: "side-context" }, h("b", {}, shop.name), h("span", {}, shop.uid)),
     chips: [statusBadge(shop.status), shop.verified ? verifiedBadge() : null, shop.is_official_partner ? trustBadge("partner") : null, shop.premium ? premiumBadge() : h("span", { class: "badge" }, "Free plan")],

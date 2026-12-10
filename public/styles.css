@@ -630,6 +630,7 @@ input[name=months]:disabled{opacity:.55;cursor:not-allowed}
 .subnav{display:flex;gap:.25rem;max-width:var(--wrap);margin:0 auto;padding:.2rem var(--gutter);overflow-x:auto;scrollbar-width:none}
 .subnav:empty{display:none}
 .subnav a{flex:none;display:inline-flex;align-items:center;min-height:2.5rem;padding:0 .85rem;border-radius:var(--pill);color:var(--muted);font-size:var(--fs-label);font-weight:650;text-decoration:none;white-space:nowrap}
+.subnav a[aria-current="page"]{color:var(--on-accent);background:var(--accent)}
 .subnav a:hover{background:var(--surface-2);color:var(--strong)}
 
 /* ---- Shop payment QR: inline view, customer panel, owner preview and the click-to-zoom lightbox (see public/qr.js) ---- */

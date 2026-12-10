@@ -85,7 +85,7 @@ state.refreshMe = async () => { await loadMe(); renderNav(); };
 
 /* ---------- router ---------- */
 const routes = [
-  [/^\/$/, home], [/^\/shop\/(RS[A-Z0-9]{10})$/, shopPage], [/^\/profile\/(.+)$/, profilePage],
+  [/^\/$/, () => home("home")], [/^\/shops$/, () => home("shops")], [/^\/how-it-works$/, () => home("how")], [/^\/shop\/(RS[A-Z0-9]{10})$/, shopPage], [/^\/profile\/(.+)$/, profilePage],
   [/^\/login$/, loginPage], [/^\/register$/, registerPage], [/^\/recover$/, recoverPage], [/^\/account$/, accountPage],
   [/^\/apply(?:\/(APP-[A-Z0-9]+))?$/, applyPage], [/^\/orders$/, ordersPage], [/^\/premium$/, () => premiumPage(show)], [/^\/premium\/checkout\/(pcs_[a-f0-9]{32})$/, sid => checkoutPage(show, sid)], [/^\/notifications$/, () => state.me ? notificationsPage(show) : needLogin()], [/^\/cart$/, () => cartPage(show)], [/^\/help$/, () => helpPage(show)], [/^\/setup$/, setupPage],
   // Documentation, Terms of Use and Privacy Policy (content in legal-docs.js, legal-terms.js, legal-privacy.js; the longer names are accepted too).
@@ -132,16 +132,16 @@ function icon(name, cls = "lp-i") {
 const MARKET_COOLDOWN_MS = 5 * 60 * 1000; // a returning tab / re-mounted marketplace re-checks at most this often
 let marketLastCheck = 0;
 
-async function home() {
-  let q = "", category = "", sort = "popular", page = 1, verifiedOnly = false, premiumOnly = false, token = 0;
+async function home(view) {
+  const wanted = view === "shops" ? new URLSearchParams(location.search).get("category") : "";
+  let q = "", category = CATS.includes(wanted) ? wanted : "", sort = "popular", page = 1, verifiedOnly = false, premiumOnly = false, token = 0;
   const grid = h("div", { class: "shops" }), more = h("button", { class: "button ghost", type: "button", hidden: true }, "Show more shops"), status = h("div", { "aria-live": "polite" });
   const chips = h("div", { class: "chips", role: "group", "aria-label": "Offerings" });
   const flags = h("div", { class: "chips", role: "group", "aria-label": "Shop badges" });
   const stats = h("p", { class: "stats-line" });
   const heading = h("h2", { id: "shops-h", tabindex: "-1" }, "Shops");
-  const offerCards = []; // the offering cards, so their pressed state follows the filter
   const scrollToEl = el => { el.scrollIntoView(); el.focus({ preventScroll: true }); };
-  const toShops = () => scrollToEl(heading);
+  const toShops = c => go(c ? "/shops?category=" + encodeURIComponent(c) : "/shops");
   const flagged = () => verifiedOnly || premiumOnly;
   // The marketplace API has no Verified/Premium filter, so those two toggles filter the shops it returns. Missing or false fields simply do not match.
   const keep = s => (!verifiedOnly || s.verified === true) && (!premiumOnly || s.premium === true);
@@ -168,7 +168,6 @@ async function home() {
   }
   const drawChips = () => {
     chips.replaceChildren(...["", ...CATS].map(c => h("button", { class: "chip", type: "button", "aria-pressed": String(category === c), onclick: () => { category = c; drawChips(); load(true); } }, c || "All offerings")));
-    offerCards.forEach(b => b.setAttribute("aria-pressed", String(b.dataset.category === category)));
   };
   const drawFlags = () => {
     const tog = (cls, ico, text, on, set) => h("button", { class: "chip " + cls, type: "button", "aria-pressed": String(on), onclick: () => { set(); drawFlags(); load(true); } }, icon(ico), text);
@@ -183,11 +182,11 @@ async function home() {
     h("button", { class: "button", type: "submit" }, "Search"));
   // Same filter and scroll as before. The card is a button, so its parts are spans (headings and paragraphs are not valid inside a button).
   const offer = (c, cls, ico, text) => {
-    const b = h("button", { class: "lp-cat " + cls, type: "button", "aria-pressed": "false", onclick: () => { category = c; drawChips(); load(true); toShops(); } },
+    const b = h("button", { class: "lp-cat " + cls, type: "button", onclick: () => toShops(c) },
       h("span", { class: "lp-cat-ico" }, icon(ico, "lp-i lg")),
       h("span", { class: "lp-cat-body" }, h("span", { class: "lp-cat-title" }, c), h("span", { class: "lp-cat-text" }, text)),
       h("span", { class: "lp-cat-go", "aria-hidden": "true" }, icon("arrow")));
-    b.dataset.category = c; offerCards.push(b); return b;
+    return b;
   };
   const trust = (ico, title, text) => h("li", {}, h("span", { class: "lp-ti" }, icon(ico, "lp-i lg")), h("div", {}, h("b", {}, title), h("span", {}, text)));
   const sell = !state.me || state.me.role !== "platform_owner";
@@ -198,13 +197,18 @@ async function home() {
   const topSection = h("section", { class: "section lp-section", id: "top-shops", "aria-labelledby": "top-h", hidden: true },
     h("div", { class: "lp-head" }, h("div", { class: "lp-head-main" }, h("span", { class: "lp-hico" }, icon("star", "lp-i lg")), h("div", {}, h("h2", { id: "top-h", tabindex: "-1" }, "High-Rated Shops"), h("p", { class: "muted" }, "Ranked by completed orders, the track record each shop has earned.")))),
     topGrid);
-  show(h("section", { class: "lp-hero", "aria-labelledby": "hero-h" }, h("div", { class: "lp-hero-in" },
+  const premiumBand = () => h("section", { class: "lp-premium", "aria-labelledby": "prem-h" },
+      h("span", { class: "lp-pico" }, icon("crown", "lp-i xl")),
+      h("div", {}, h("h2", { id: "prem-h" }, "Upgrade to RoShop Premium"), h("p", {}, "Premium shops get a Premium badge, a custom logo and banner, and unlimited loyalty tiers.")),
+      h("a", { class: "button lg", href: "/premium" }, "Get Premium →"));
+  const parts = {
+    home: () => [h("section", { class: "lp-hero", "aria-labelledby": "hero-h" }, h("div", { class: "lp-hero-in" },
       h("div", { class: "lp-copy" },
         h("span", { class: "lp-kicker" }, icon("crown"), "Welcome to RoShop StoreFront"),
         h("h1", { id: "hero-h" }, "Your One Stop Shop for ", h("span", { class: "lp-accent" }, "Roblox")),
         h("p", { class: "lead" }, "Compare independent shops for Robux via Plus and In-Game Gifting, each with its own profile, prices and a visible record of completed orders."),
         h("div", { class: "hero-actions" },
-          h("a", { class: "button lg", href: "#shops", onclick: e => { e.preventDefault(); toShops(); } }, "Browse Shops →"),
+          h("a", { class: "button lg", href: "/shops" }, "Browse Shops →"),
           h("a", { class: "button ghost lg", href: "/premium" }, icon("crown"), "Get Premium →")),
         stats),
       h("div", { class: "lp-art", "aria-hidden": "true" },
@@ -219,34 +223,31 @@ async function home() {
       trust("headset", "Dedicated Support", "Help assistant and order support")),
     h("section", { class: "section lp-section", id: "categories", "aria-labelledby": "cats-h" },
       h("div", { class: "lp-head" }, h("div", { class: "lp-head-main" }, h("span", { class: "lp-hico" }, icon("grid", "lp-i lg")), h("div", {}, h("h2", { id: "cats-h", tabindex: "-1" }, "Shop Categories"), h("p", { class: "muted" }, "Find exactly what you need, faster."))),
-        h("button", { class: "button ghost", type: "button", onclick: () => { category = ""; drawChips(); load(true); toShops(); } }, "View All Categories →")),
+        h("button", { class: "button ghost", type: "button", onclick: () => toShops() }, "View All Categories →")),
       h("div", { class: "lp-cats" },
         offer(CATS[0], "robux", "bag", "Compare shops that sell Robux via Plus, each with its own prices and order history."),
         offer(CATS[1], "gift", "gift", "Shops that send gifts to you inside the game. Check each listing before you order."))),
-    topSection,
-    h("section", { class: "section lp-section", id: "shops", "aria-labelledby": "shops-h" }, h("div", { class: "row between" }, heading, refreshBtn),
+    topSection, status,
+    h("div", { class: "section row" }, h("a", { class: "button ghost", href: "/shops" }, "See all shops")),
+    premiumBand()],
+    shops: () => [h("section", { class: "section lp-section", id: "shops", "aria-labelledby": "shops-h" }, h("div", { class: "row between" }, heading, refreshBtn),
       h("div", { class: "lp-filterbox" }, h("div", { class: "filters" }, search,
         h("div", { class: "lp-fgroup" }, h("span", { class: "lp-flabel" }, "Offering"), chips),
         h("div", { class: "lp-fgroup" }, h("span", { class: "lp-flabel" }, "Show only"), flags))),
-      grid, status, h("div", { class: "row" }, more)),
-    h("section", { class: "lp-premium", "aria-labelledby": "prem-h" },
-      h("span", { class: "lp-pico" }, icon("crown", "lp-i xl")),
-      h("div", {}, h("h2", { id: "prem-h" }, "Upgrade to RoShop Premium"), h("p", {}, "Premium shops get a Premium badge, a custom logo and banner, and unlimited loyalty tiers.")),
-      h("a", { class: "button lg", href: "/premium" }, "Get Premium →")),
-    h("section", { class: "section lp-section", id: "how", "aria-labelledby": "how-h" }, h("h2", { id: "how-h", tabindex: "-1" }, "How ordering works"),
+      grid, status, h("div", { class: "row" }, more))],
+    how: () => [    h("section", { class: "section lp-section", id: "how", "aria-labelledby": "how-h" }, h("h2", { id: "how-h", tabindex: "-1" }, "How ordering works"),
       h("div", { class: "steps-wrap" }, h("ol", { class: "steps" },
         h("li", {}, h("div", {}, h("b", {}, "Choose an offering"), h("span", {}, "Pick Robux via Plus or In-Game Gifting."))),
         h("li", {}, h("div", {}, h("b", {}, "Compare shops"), h("span", {}, "Check each shop’s profile, badges and completed orders, then add listings to your cart."))),
         h("li", {}, h("div", {}, h("b", {}, "Order and pay"), h("span", {}, "Follow the shop’s payment instructions, then follow your order under My orders.")))))),
     sell && h("section", { class: "band section", "aria-labelledby": "sell-h" }, h("div", {}, h("h2", { id: "sell-h" }, "Run a shop?"), h("p", {}, "Apply to sell Robux via Plus or In-Game Gifting. Every application is reviewed before a shop goes public.")),
-      h("a", { class: "button", href: "/apply" }, "Apply to sell")));
-  // Section links live in the sticky header (#subnav) while the landing page is showing; state.render empties it on every navigation.
-  const jump = (text, id, fn) => h("a", { href: "#" + id, onclick: e => { e.preventDefault(); fn(); } }, text);
-  setChildren("#subnav", [
-    jump("Categories", "categories", () => scrollToEl(document.getElementById("cats-h"))),
-    jump("Shops", "shops", toShops),
-    jump("High-rated", "top-shops", () => scrollToEl(document.getElementById(topSection.hidden ? "shops-h" : "top-h"))),
-    jump("How it works", "how", () => scrollToEl(document.getElementById("how-h")))], { optional: true });
+      h("a", { class: "button", href: "/apply" }, "Apply to sell"))]
+  };
+  show(...parts[view]());
+  const tab = (text, href) => h("a", { href, "aria-current": location.pathname === href ? "page" : null }, text);
+  setChildren("#subnav", [tab("Home", "/"), tab("Shops", "/shops"), tab("How it works", "/how-it-works")], { optional: true });
+  if (view !== "home") document.title = (view === "shops" ? "Shops" : "How it works") + " · RoShop StoreFront";
+  if (view === "how") return;
   /* ---- cache-first data (stale-while-revalidate, no polling) ----
      1. Paint the cached public snapshot from IndexedDB immediately (first visit: calm in-place loading state).
      2. One check against the API: stats + first page of shops. Only when the result differs from the cache is IndexedDB rewritten and the page redrawn.
@@ -255,9 +256,9 @@ async function home() {
   const defaultView = () => !q && !category && sort === "popular" && !flagged();
   const paintStats = st => { stats.textContent = `${st.shops} open shop${st.shops === 1 ? "" : "s"} · ${st.completedOrders} completed order${st.completedOrders === 1 ? "" : "s"}`; };
   // High-Rated Shops: the marketplace has no star ratings yet, so reputation is the completed-order record the API already returns.
-  // Top four shops with at least one completed order; if there are none yet the shelf explains that instead of showing zero-order shops as "high rated".
+  // Top three shops with at least one completed order; if there are none yet the shelf explains that instead of showing zero-order shops as "high rated".
   const paintTop = list => {
-    const top = list.filter(s => s.completedOrders > 0).slice(0, 4);
+    const top = list.filter(s => s.completedOrders > 0).slice(0, 3);
     topGrid.replaceChildren(...(top.length ? top.map((s, i) => { const c = shopCard(s); c.prepend(h("span", { class: "lp-rank" }, "#" + (i + 1))); return c; }) : [empty("No completed orders yet.", "High-rated shops appear here once shops start completing orders.")]));
     topSection.hidden = false;
   };
@@ -275,7 +276,7 @@ async function home() {
   };
   // Resolves "changed" | "same" | "skipped" | "error".
   async function check({ force = false } = {}) {
-    if (document.hidden || checking || !grid.isConnected) return "skipped";
+    if (document.hidden || checking || !(grid.isConnected || topGrid.isConnected)) return "skipped";
     if (!force && Date.now() - marketLastCheck < MARKET_COOLDOWN_MS) return "skipped";
     checking = true;
     try {
@@ -299,11 +300,12 @@ async function home() {
       if (r === "same") toast("Marketplace is up to date."); else if (r === "changed") toast("Marketplace updated."); else if (r === "error") toast("Could not refresh. Check your connection and try again.", true);
     } finally { refreshBtn.disabled = false; }
   }
-  const onVisible = () => { if (!grid.isConnected) { document.removeEventListener("visibilitychange", onVisible); return; } if (!document.hidden) check(); };
+  const onVisible = () => { if (!(grid.isConnected || topGrid.isConnected)) { document.removeEventListener("visibilitychange", onVisible); return; } if (!document.hidden) check(); };
   document.addEventListener("visibilitychange", onVisible);
   const snap = await readSnapshot();
   if (snap) { cachedSig = snap.sig; apply(snap.data); } else status.replaceChildren(loading());
-  check(); // one lightweight check on mount (deferred by the visibility handler if the tab opened in the background)
+  if (category) load(true);
+  check({ force: view === "shops" && !snap }); // one lightweight check on mount (deferred by the visibility handler if the tab opened in the background)
 }
 
 /* ---------- shop page + cart + checkout ---------- */
@@ -335,7 +337,7 @@ async function shopPage(uid) {
     p.lowStock && h("span", { class: "badge warn" }, "Low stock"),
     state.me && !r.isOwner && h("a", { class: "small muted", href: `/help?report=product:${p.id}` }, "Report this product"));
   const loy = r.loyalty;
-  show(h("a", { href: "/" }, "← All shops"),
+  show(h("a", { href: "/shops" }, "← All shops"),
     h("div", { class: "hdr" }, bannerEl(s), h("div", { class: "body" }, logoEl(s), h("h1", {}, s.name), trustRow(s), h("div", { class: "row" }, offeringBadge(s.category), h("a", { class: "button sm ghost", href: `/profile/${s.uid}` }, "Profile " + s.uid), state.me && !r.isOwner && h("a", { class: "button sm ghost", href: `/help?report=shop:${s.uid}` }, "Report shop")), h("p", { class: "muted" }, s.description),
       h("p", { class: "meta" }, `${s.completedOrders} completed orders`), r.isOwner && h("a", { class: "button sm ghost", href: "/dashboard" }, "Manage this shop"))),
     !s.acceptingOrders && h("div", { class: "notice section" }, "This shop is not accepting orders right now."),
