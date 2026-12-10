@@ -19,7 +19,7 @@ const SHOP_INFO = {
   loyalty: ["Loyalty Tiers", "Reward repeat customers with tiers and discounts."],
   staff: ["Staff", "Invite people to help run this shop and choose what each can do."],
   profile: ["Shop Profile", "Your public name, description, logo and branding."],
-  settings: ["Settings", "Order acceptance, payment instructions and proof rules."],
+  settings: ["Settings", "Shop visibility, order acceptance, payment instructions and proof rules."],
   upgrade: ["Upgrade Plan", "Premium features for this shop."]
 };
 const SHOP_GROUPS = [
@@ -30,6 +30,29 @@ const SHOP_GROUPS = [
   ["Updates", [["notifications", "bell", "/notifications", "Notifications"]]]
 ];
 const OPEN_STATUSES = ["awaiting_payment", "pending", "payment_review", "processing"];
+
+/* ---- Close & hide: reuses the shop profile's visibility ('hidden' = off the public marketplace) and the order switch. ---- */
+const isHidden = shop => shop.visibility != null && shop.visibility !== "public";
+async function setShopHidden(shop, hidden) {
+  if (hidden && !confirm("Close and hide this shop? It disappears from the marketplace and search, its page shows “unavailable” and no new orders can be placed. You can still manage products, settings and existing orders, and reopen any time.")) return;
+  try {
+    await api(`/api/shops/${shop.id}/visibility`, { method: "PUT", body: { hidden } });
+    toast(hidden ? "Shop closed and hidden from the marketplace." : "Shop reopened and visible on the marketplace.");
+    state.render();
+  } catch (e) { toast(e.message, true); }
+}
+function visibilityCard(shop) {
+  const hidden = isHidden(shop), active = shop.status === "active";
+  return h("section", { class: "ws-card", "aria-labelledby": "vis-h" },
+    h("div", { class: "row between" }, h("h2", { id: "vis-h" }, "Shop visibility"), h("span", { class: "badge " + (hidden ? "warn" : "ok") }, hidden ? "Closed & hidden" : "Open & listed")),
+    h("p", { class: "muted small" }, hidden
+      ? "Your shop is hidden from the marketplace, High-Rated shelf, offering filters and search. Its public page shows “unavailable” and no new orders can be placed. Existing orders, products and settings still work here."
+      : "Out of stock or restocking? Close and hide the shop so buyers do not land on an empty store. You keep full access to your dashboard and existing orders, and can reopen any time."),
+    h("div", { class: "row" }, hidden
+      ? h("button", { class: "button", type: "button", disabled: !active, onclick: () => setShopHidden(shop, false) }, "Reopen shop")
+      : h("button", { class: "button danger", type: "button", disabled: !active, onclick: () => setShopHidden(shop, true) }, "Close & hide shop"),
+      h("a", { class: "button ghost", href: `/shop/${shop.uid}` }, hidden ? "Preview shop page" : "View shop page")));
+}
 
 export async function dashboardPage(show, shopId, section) {
   const gate = t => show(h("div", { class: "section stack narrow" }, h("h1", {}, t.title), h("p", { class: "muted" }, t.text), t.a));
@@ -45,9 +68,11 @@ export async function dashboardPage(show, shopId, section) {
     id: "shop", base, current: section, labels: Object.fromEntries(Object.entries(pages).map(([k, v]) => [k, v[0]])), groups: SHOP_GROUPS,
     title: "Shop dashboard", ariaLabel: "Shop dashboard", eyebrow: `${shop.name} · Shop dashboard`, heading: info ? info[0] : "Dashboard", sub: info && info[1],
     sideContext: h("div", { class: "side-context" }, h("b", {}, shop.name), h("span", {}, shop.uid)),
-    chips: [statusBadge(shop.status), shop.verified ? verifiedBadge() : null, shop.is_official_partner ? trustBadge("partner") : null, shop.premium ? premiumBadge() : h("span", { class: "badge" }, "Free plan")],
+    chips: [statusBadge(shop.status), isHidden(shop) ? h("span", { class: "badge warn" }, "Hidden") : null, shop.verified ? verifiedBadge() : null, shop.is_official_partner ? trustBadge("partner") : null, shop.premium ? premiumBadge() : h("span", { class: "badge" }, "Free plan")],
     actions: [picker, shop.status === "active" && h("a", { class: "button sm ghost", href: `/shop/${shop.uid}` }, icon("external"), "Visit shop")],
-    notices: [shop.status !== "active" && h("div", { class: "notice err" }, "This shop is suspended. You can view it but not change it.")]
+    notices: [shop.status !== "active" && h("div", { class: "notice err" }, "This shop is suspended. You can view it but not change it."),
+      shop.status === "active" && isHidden(shop) && h("div", { class: "notice warn row between", role: "status" }, h("span", {}, h("b", {}, "Shop closed & hidden. "), "Buyers cannot find it or place new orders. Your dashboard and existing orders still work."),
+        h("button", { class: "button sm", type: "button", onclick: () => setShopHidden(shop, false) }, "Reopen shop"))]
   }, body);
   show(shell);
   // One cheap counts request, shared by the sidebar badge and the Overview page.
@@ -285,7 +310,7 @@ async function discounts(shop) {
 }
 
 async function settings(shop, meta) {
-  return h("div", { class: "stack" }, form([{ name: "acceptingOrders", label: "Accept new orders", type: "checkbox", value: !!shop.accepting_orders },
+  return h("div", { class: "stack" }, visibilityCard(shop), form([{ name: "acceptingOrders", label: isHidden(shop) ? "Accept new orders (paused while the shop is closed & hidden; reopen above)" : "Accept new orders", type: "checkbox", value: !!shop.accepting_orders },
     { name: "proofRequired", label: meta.r2 ? "Require customers to submit payment proof" : "Require payment proof (unavailable until the platform enables file storage)", type: "checkbox", value: !!shop.proof_required && meta.r2, ...(meta.r2 ? {} : { attrs: { disabled: true } }) }, { name: "paymentInstructions", label: "Payment instructions shown to customers after ordering", type: "textarea", value: shop.payment_instructions, hint: "For example: GCash 09XX XXX XXXX, name, and what to put in the message. Never include passwords.", attrs: { maxlength: "600" } }], "Save settings",
     async d => { await api(`/api/shops/${shop.id}/settings`, { method: "PUT", body: { acceptingOrders: d.acceptingOrders, proofRequired: !!d.proofRequired && meta.r2, paymentInstructions: d.paymentInstructions } }); toast("Settings saved."); state.render(); }), ownerQrPanel(shop));
 }
@@ -490,7 +515,7 @@ async function oApplications() {
 }
 async function oShops() {
   const { shops } = await api("/api/admin/shops"), post = (id, path, body) => act(() => api(`/api/admin/shops/${id}/${path}`, { method: "POST", body }), "Updated.");
-  return h("div", { class: "stack" }, shops.length ? shops.map(s => h("article", { class: "item" }, h("div", { class: "row between" }, h("b", {}, s.name), h("span", { class: "row" }, statusBadge(s.status), s.verified ? verifiedBadge() : null, s.premium ? premiumBadge() : null)), h("div", { class: "muted small" }, `${s.uid} · owner ${s.owner_username} · ${offeringLabel(s.category)}`),
+  return h("div", { class: "stack" }, shops.length ? shops.map(s => h("article", { class: "item" }, h("div", { class: "row between" }, h("b", {}, s.name), h("span", { class: "row" }, statusBadge(s.status), s.visibility && s.visibility !== "public" ? h("span", { class: "badge warn" }, "Hidden by owner") : null, s.verified ? verifiedBadge() : null, s.premium ? premiumBadge() : null)), h("div", { class: "muted small" }, `${s.uid} · owner ${s.owner_username} · ${offeringLabel(s.category)}`),
     h("div", { class: "row" }, h("button", { class: "button sm ghost", onclick: post(s.id, "verified", { verified: !s.verified }) }, s.verified ? "Remove Verified" : "Grant Verified"),
       h("button", { class: "button sm ghost", onclick: act(() => api(`/api/partner/shops/${s.id}`, { method: "POST", body: { partner: !s.is_official_partner } }), "Updated.") }, s.is_official_partner ? "Revoke Official Partner" : "Make Official Partner"),
       h("button", { class: "button sm ghost", onclick: post(s.id, "premium-suspended", { suspended: !s.premium_suspended }) }, s.premium_suspended ? "Restore Premium" : "Suspend Premium"),

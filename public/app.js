@@ -309,8 +309,19 @@ async function home() {
 }
 
 /* ---------- shop page + cart + checkout ---------- */
+/** Clean state for a shop that is closed and hidden by its owner, suspended, or does not exist (the server answers all three the same way). */
+function shopUnavailable() {
+  document.title = "Shop unavailable — RoShop StoreFront";
+  show(h("div", { class: "section stack narrow" }, h("a", { href: "/" }, "← All shops"),
+    h("div", { class: "panel stack" }, h("h1", {}, "This shop is unavailable"),
+      h("p", { class: "muted" }, "It may be closed for restocking or no longer open. Please check back later, or browse other shops on the marketplace."),
+      h("div", { class: "row" }, h("a", { class: "button", href: "/" }, "Browse shops"), state.me && h("a", { class: "button ghost", href: "/orders" }, "My orders")))));
+}
+
 async function shopPage(uid) {
-  const r = await api("/api/marketplace/shops/" + uid), s = r.shop;
+  let r;
+  try { r = await api("/api/marketplace/shops/" + uid); } catch (e) { if (e.status === 404) return shopUnavailable(); throw e; }
+  const s = r.shop;
   document.title = `${s.name} — RoShop StoreFront`;
   const byId = Object.fromEntries(r.products.map(p => [p.id, p]));
   const getItems = () => { const e = cart.get()[uid]; if (!e) return {}; for (const id of Object.keys(e.items)) if (!byId[id]) delete e.items[id]; return e.items; };
@@ -340,7 +351,8 @@ async function shopPage(uid) {
   show(h("a", { href: "/" }, "← All shops"),
     h("div", { class: "hdr" }, bannerEl(s), h("div", { class: "body" }, logoEl(s), h("h1", {}, s.name), trustRow(s), h("div", { class: "row" }, offeringBadge(s.category), h("a", { class: "button sm ghost", href: `/profile/${s.uid}` }, "Profile " + s.uid), state.me && !r.isOwner && h("a", { class: "button sm ghost", href: `/help?report=shop:${s.uid}` }, "Report shop")), h("p", { class: "muted" }, s.description),
       h("p", { class: "meta" }, `${s.completedOrders} completed orders`), r.isOwner && h("a", { class: "button sm ghost", href: "/dashboard" }, "Manage this shop"))),
-    !s.acceptingOrders && h("div", { class: "notice section" }, "This shop is not accepting orders right now."),
+    s.hidden ? h("div", { class: "notice warn section", role: "status" }, h("b", {}, "Closed and hidden from the public. "), "Only the shop owner, its staff and the platform can see this preview; customers see “unavailable” and cannot order.", r.isOwner ? h("span", {}, " ", h("a", { href: `/dashboard/${r.shopId}/settings` }, "Reopen in Settings")) : null)
+      : !s.acceptingOrders && h("div", { class: "notice section" }, "This shop is not accepting orders right now."),
     r.discounts.length ? h("section", { class: "section" }, h("h2", {}, "Offers"), h("div", { class: "row" }, r.discounts.map(d => h("span", { class: "badge ok" }, `${d.label}: ${d.kind === "percent" ? d.amount + "% off" : money(d.amount) + " off"}${d.minPurchaseMinor ? ` (min ${money(d.minPurchaseMinor)})` : ""}`)))) : null,
     loy.enabled && loy.tiers.length ? h("section", { class: "section" }, h("h2", {}, "Loyalty rewards"), h("p", { class: "muted small" }, loy.mode === "orders" ? "Tiers are earned by completed orders." : loy.mode === "spending" ? "Tiers are earned by total spending on completed orders." : "Tiers need both enough completed orders and enough spending."),
       loy.mine && h("div", { class: "notice good" }, loy.mine.tier ? `Your tier: ${loy.mine.tier.name}${loy.mine.tier.benefitPercent ? ` (${loy.mine.tier.benefitPercent}% off)` : ""}` : "You have no tier yet.", loy.mine.next ? ` · Next: ${loy.mine.next.name}` : ""),
