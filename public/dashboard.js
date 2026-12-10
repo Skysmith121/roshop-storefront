@@ -429,10 +429,35 @@ async function discounts(shop) {
     dataTable(["Offer", "Discount", "Applies to", "Schedule", "Status"], rows, "No discounts yet."));
 }
 
+/** Owner-only data export: orders or a customer summary as CSV or JSON, generated on demand by the Worker. Payment proofs and payment details are never part of it. */
+function exportPanel(shop) {
+  const msg = h("div", { class: "notice small", role: "status", hidden: true });
+  const buttons = [];
+  const show = (text, tone) => { msg.hidden = false; msg.className = "notice small" + (tone ? " " + tone : ""); msg.textContent = text; };
+  const run = async (type, format) => {
+    buttons.forEach(b => { b.disabled = true; });
+    show("Preparing your export…");
+    try {
+      let res;
+      try { res = await fetch(`/api/shops/${shop.id}/export?type=${type}&format=${format}`, { credentials: "same-origin" }); } catch { throw new Error("Network problem. Check your connection and try again."); }
+      if (!res.ok) { const d = await res.json().catch(() => ({})); throw Object.assign(new Error(d.error || "Could not create the export."), { status: res.status }); }
+      const blob = await res.blob(), name = (/filename="([^"]+)"/.exec(res.headers.get("content-disposition") || "") || [])[1] || `shop-${type}.${format}`;
+      const url = URL.createObjectURL(blob), a = h("a", { href: url, download: name });
+      document.body.append(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(url), 10000);
+      show(res.headers.get("x-export-truncated") ? "Export downloaded. It holds the 5,000 most recent records; older ones are not included." : "Export downloaded.", "good");
+    } catch (e) { show(e.message, e.status === 409 ? "warn" : "err"); }
+    finally { buttons.forEach(b => { b.disabled = false; }); }
+  };
+  const btn = (text, type, format) => { const b = h("button", { class: "button sm ghost", type: "button", onclick: () => run(type, format) }, text); buttons.push(b); return b; };
+  return h("section", { class: "panel stack" }, h("h2", {}, "Export shop data"),
+    h("p", { class: "muted small" }, "Download your shop’s records, created when you ask and not stored anywhere. Orders include reference, status, customer username, items, amounts and dates. The customer summary lists each customer’s username, order counts and spend. Payment proofs, payment instructions and QR codes are never included."),
+    h("div", { class: "row" }, btn("Orders (CSV)", "orders", "csv"), btn("Orders (JSON)", "orders", "json"), btn("Customers (CSV)", "customers", "csv"), btn("Customers (JSON)", "customers", "json")), msg);
+}
+
 async function settings(shop, meta) {
   return h("div", { class: "stack" }, visibilityCard(shop), form([{ name: "acceptingOrders", label: isHidden(shop) ? "Accept new orders (paused while the shop is closed & hidden; reopen above)" : "Accept new orders", type: "checkbox", value: !!shop.accepting_orders },
     { name: "proofRequired", label: meta.r2 ? "Require customers to submit payment proof" : "Require payment proof (unavailable until the platform enables file storage)", type: "checkbox", value: !!shop.proof_required && meta.r2, ...(meta.r2 ? {} : { attrs: { disabled: true } }) }, { name: "paymentInstructions", label: "Payment instructions shown to customers after ordering", type: "textarea", value: shop.payment_instructions, hint: "For example: GCash 09XX XXX XXXX, name, and what to put in the message. Never include passwords.", attrs: { maxlength: "600" } }], "Save settings",
-    async d => { await api(`/api/shops/${shop.id}/settings`, { method: "PUT", body: { acceptingOrders: d.acceptingOrders, proofRequired: !!d.proofRequired && meta.r2, paymentInstructions: d.paymentInstructions } }); toast("Settings saved."); state.render(); }), ownerQrPanel(shop));
+    async d => { await api(`/api/shops/${shop.id}/settings`, { method: "PUT", body: { acceptingOrders: d.acceptingOrders, proofRequired: !!d.proofRequired && meta.r2, paymentInstructions: d.paymentInstructions } }); toast("Settings saved."); state.render(); }), ownerQrPanel(shop), exportPanel(shop));
 }
 
 async function upgrade(shop) {
