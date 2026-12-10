@@ -281,6 +281,7 @@ export async function loadShopServices({ uid, shopName, acceptingOrders, isOwner
       fill(el,
         h("h2", {}, title), gameTitle && h("p", { class: "muted" }, "Game: ", h("b", {}, gameTitle)), ...rows,
         h("div", { class: "row between" }, h("b", {}, staff() ? "Estimated total" : "Total"), h("b", {}, money(total()))),
+        h("p", { class: "muted small" }, "Promo codes and loyalty tier discounts apply to product orders only, not to Robux via Plus or In-Game Gifting."),
         staff() && h("p", { class: "muted small" }, "The shop confirms your final price after you place the order. You will not be asked to pay before that."),
         h("fieldset", { class: "field svc-recipient" }, h("legend", {}, "Who receives it?"),
           h("label", { class: "check" }, h("input", { type: "radio", name: "rcp-" + kind, checked: st.mode === "saved", disabled: !st.saved, onchange: () => { st.mode = "saved"; draw(); } }), savedLabel),

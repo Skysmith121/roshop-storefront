@@ -951,3 +951,18 @@ html.qr-lock,html.qr-lock body{overflow:hidden}
 .osn-input::placeholder{color:var(--placeholder)}
 .osn-input:disabled{opacity:.6}
 @media (prefers-reduced-motion:reduce){.osn-log{scroll-behavior:auto}}
+
+/* ---- Checkout savings: itemized price lines, promo box, perks (rem/em and flex wrapping only) ---- */
+.pl{align-items:baseline;gap:.25rem .75rem}
+.pl-title{min-width:0;flex:1 1 10rem;overflow-wrap:anywhere}
+.pl-detail{display:block;font-size:.85em;color:var(--muted);overflow-wrap:anywhere}
+.pl-amt{margin-inline-start:auto;white-space:nowrap}
+.pl-promo .pl-amt,.pl-loyalty .pl-amt,.pl-discount .pl-amt,.pl-savings .pl-amt{color:var(--ok)}
+.promo-box{display:grid;gap:.5rem;min-width:0}
+.promo-applied{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:.5rem .75rem;padding:.6rem .8rem;border:1px solid var(--ok-line);border-radius:var(--r);background:var(--bg-raise)}
+.promo-applied .info{display:grid;gap:.15rem;min-width:0;flex:1 1 12rem}
+.promo-applied .info .row{gap:.4rem}
+.promo-apply .button{flex:0 0 auto}
+.perk{margin:0;padding:.6rem .8rem;border:1px solid var(--line);border-radius:var(--r);background:var(--bg-raise);font-size:.9em;overflow-wrap:anywhere}
+.perk.good{border-color:var(--ok-line);color:var(--ok)}
+.cart-save{font-size:.85em;color:var(--ok)}

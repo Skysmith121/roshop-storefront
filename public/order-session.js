@@ -2,7 +2,7 @@
 // Client side only: rendering, the live WebSocket (connect / reconnect / idle pause), countdowns, ephemeral chat and button actions.
 // Every rule (who may do what, D1, R2, the Durable Object) is enforced by the Worker. All text is inserted as text nodes (never innerHTML).
 // No polling: the order is read once on open, again only after an action or a live push says it changed.
-import { state, api, h, money, toast, loading, errorPanel } from "./core.js";
+import { state, api, h, money, toast, loading, errorPanel, priceLines } from "./core.js";
 import { qrPanel, clearPayUi } from "./qr.js";
 
 const IDLE_MS = 600_000;                 // 10 minutes without interaction: the live connection closes so the order's Durable Object can sleep
@@ -115,7 +115,8 @@ function mount(show, orderId, snap) {
     return h("div", { class: "panel" }, h("h2", {}, "Order details"),
       s.recipient && h("p", { class: "small" }, "Delivering to: ", h("b", {}, s.recipient.displayName || s.recipient.username), s.recipient.displayName ? ` (@${s.recipient.username})` : ""),
       h("ul", { class: "osn-items" }, (s.items || []).map(x => h("li", { class: "row between small" }, h("span", {}, `${x.quantity} × ${x.name}`), h("span", {}, money(x.line_total_minor))))),
-      s.discountMinor ? h("div", { class: "row between small muted" }, h("span", {}, "Savings"), h("span", {}, "−" + money(s.discountMinor))) : null,
+      // Same itemized lines the checkout card showed: Subtotal, Shop Discount, Loyalty Tier Discount, Shop / Platform Promo.
+      priceLines({ subtotalMinor: s.subtotalMinor, discountMinor: s.discountMinor, breakdown: s.breakdown }),
       h("div", { class: "row between" }, h("b", {}, s.awaitingPrice ? "Estimated total" : "Total"), h("b", { class: "order-amount" }, money(s.totalMinor))));
   }
 

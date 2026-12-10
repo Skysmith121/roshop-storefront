@@ -1,6 +1,6 @@
 // Checkout: instant browser estimate (Pyodide, with a plain-JS fallback) + Worker verification + reconfirmation.
 // The Worker is the only authority on prices, stock, discounts and totals; the estimate is for responsiveness only.
-import { state, api, h, money, toast, loading, errorPanel, go } from "./core.js";
+import { state, api, h, money, toast, loading, errorPanel, go, priceLines } from "./core.js";
 import { clearPayUi } from "./qr.js";
 
 /* ---------- global cart (one entry per shop) ---------- */
@@ -34,8 +34,8 @@ def estimate(payload):
     loy = ((sub - best) * pct) // 100 if pct else 0
     disc = min(sub, best + loy)
     out = []
-    if best > 0: out.append({"label": label, "amountMinor": best})
-    if loy > 0: out.append({"label": d.get("tierName", "Loyalty") + " tier " + str(pct) + "%", "amountMinor": loy})
+    if best > 0: out.append({"type": "discount", "label": label, "amountMinor": best})
+    if loy > 0: out.append({"type": "loyalty", "label": d.get("tierName", "Loyalty") + " tier " + str(pct) + "%", "amountMinor": loy})
     return json.dumps({"subtotal": sub, "discount": disc, "total": sub - disc, "breakdown": out})
 `;
 export function jsEstimate(d) {   // identical rules, used when Pyodide cannot load
@@ -48,8 +48,8 @@ export function jsEstimate(d) {   // identical rules, used when Pyodide cannot l
     if (s > best) { best = s; label = x.label || "Discount"; }
   }
   const pct = d.loyaltyPercent || 0, loy = pct ? Math.floor((sub - best) * pct / 100) : 0, disc = Math.min(sub, best + loy), out = [];
-  if (best > 0) out.push({ label, amountMinor: best });
-  if (loy > 0) out.push({ label: `${d.tierName || "Loyalty"} tier ${pct}%`, amountMinor: loy });
+  if (best > 0) out.push({ type: "discount", label, amountMinor: best });
+  if (loy > 0) out.push({ type: "loyalty", label: `${d.tierName || "Loyalty"} tier ${pct}%`, amountMinor: loy });
   return { subtotal: sub, discount: disc, total: sub - disc, breakdown: out };
 }
 let pyReady = null;
@@ -75,43 +75,111 @@ export function buildGroup(detail, items) {
 }
 
 /* ---------- the checkout panel ---------- */
-export function mountCheckout(container, groups, onChange) {
+// Discount rules, exactly as the Worker applies them (orders.ts withPromo / loyalty.ts computeQuote / promos.ts evaluate):
+//  1. the best single automatic shop discount, then 2. the customer's loyalty tier % on what is left, then 3. ONE promo code on what is left after both.
+//  A promo code is a single field: the Worker finds out by itself whether it is a shop code or a platform code, so there is one input.
+//  Only one code can apply to an order (shop and platform codes never stack). The browser can estimate steps 1-2; step 3 always comes from the Worker's preview.
+const norm = q => ({ subtotalMinor: q.subtotal ?? q.subtotalMinor ?? 0, discountMinor: q.discount ?? q.discountMinor ?? 0, totalMinor: q.total ?? q.totalMinor ?? 0, breakdown: q.breakdown || [] });
+const PROMO_KIND = { shop: "Shop promo", platform: "Platform promo" };
+
+/** What the customer could still unlock: the nearest automatic discount whose minimum spend has not been reached yet. */
+function nextUnlock(g, subtotal) {
+  let best = null;
+  for (const d of g.discounts || []) {
+    const min = d.minPurchaseMinor || 0;
+    if (min <= subtotal) continue;
+    if (d.productId && !g.lines.some(l => l.productId === d.productId)) continue;
+    if (!best || min < best.min) best = { min, label: d.label || (d.kind === "percent" ? `${d.amount}% off` : "a discount") };
+  }
+  return best && { gap: best.min - subtotal, label: best.label };
+}
+
+export function mountCheckout(container, groups, onChange, onQuote) {
   const group = "g" + crypto.randomUUID().replaceAll("-", "").slice(0, 20);
-  const S = groups.map(g => ({ g, key: "k" + crypto.randomUUID().replaceAll("-", "").slice(0, 24), est: null, verified: null, changed: false, result: null, err: "", promo: "", promoMsg: "", promoOk: false }));
+  const S = groups.map(g => ({ g, key: "k" + crypto.randomUUID().replaceAll("-", "").slice(0, 24), est: null, verified: null, changed: false, result: null, err: "",
+    promo: "", promoInfo: null, promoMsg: "", promoTone: "", draft: "", applying: false }));
   const body = h("div", { class: "stack" });
   const needsReconfirm = () => S.some(s => s.changed);
   const allVerified = () => S.every(s => s.result || s.verified);
+  const busy = () => S.some(s => s.applying);
+
+  function promoBox(s) {
+    const info = s.promoInfo;
+    return h("div", { class: "promo-box" },
+      info && h("div", { class: "promo-applied", role: "group", "aria-label": "Applied promo code" },
+        h("div", { class: "info" }, h("div", { class: "row" }, h("span", { class: "badge ok" }, PROMO_KIND[info.scope] || "Promo code"), h("b", { class: "promo-code" }, info.code)),
+          h("small", { class: "muted" }, `You save ${money(info.savingMinor)}${info.label ? " · " + info.label : ""}`)),
+        h("button", { class: "button ghost sm", type: "button", disabled: s.applying || undefined, "aria-label": `Remove promo code ${info.code}`, onclick: () => removePromo(s) }, "Remove")),
+      h("form", { class: "promo-apply", onsubmit: e => { e.preventDefault(); applyPromo(s, s.draft); } },
+        h("input", { name: "promo", value: s.draft, placeholder: info ? "Use a different code" : "Shop or platform promo code", "aria-label": `Promo code for ${s.g.name}`, maxlength: "24", autocomplete: "off", autocapitalize: "characters", spellcheck: "false", oninput: e => { s.draft = e.target.value; } }),
+        h("button", { class: "button ghost sm", type: "submit", disabled: s.applying || undefined }, s.applying ? "Checking…" : info ? "Replace" : "Apply")),
+      s.promoMsg && h("small", { class: "form-msg " + (s.promoTone === "good" ? "good" : s.promoTone === "err" ? "err" : ""), role: "status" }, s.promoMsg),
+      h("small", { class: "muted" }, "One promo code per order: a shop code and a platform code cannot be combined. It comes off last, after shop and loyalty discounts."));
+  }
 
   function draw() {
     const open = S.filter(s => !s.result);
     body.replaceChildren(...S.map(s => {
       const q = s.verified || s.est, g = s.g;
       // Payment details live on the order's own session page (/orders/<id>), never inline here.
-      if (s.result) return h("div", { class: "panel" }, h("h2", {}, `${g.name} — order placed ✔`), h("p", {}, "Reference: ", h("b", {}, s.result.reference), s.result.replayed ? " (already placed)" : ""), h("p", {}, "Total: ", h("b", {}, money(s.result.totalMinor))),
+      if (s.result) return h("div", { class: "panel" }, h("h2", {}, `${g.name} — order placed ✔`), h("p", {}, "Reference: ", h("b", {}, s.result.reference), s.result.replayed ? " (already placed)" : ""),
+        ...priceLines({ subtotalMinor: s.result.subtotalMinor, discountMinor: s.result.discountMinor, breakdown: s.result.breakdown }),
+        h("div", { class: "row between" }, h("b", {}, "Total"), h("b", {}, money(s.result.totalMinor))),
         h("a", { class: "button", href: `/orders/${s.result.orderId}` }, "Open order and pay"));
+      const n = q && norm(q), unlock = n && nextUnlock(g, n.subtotalMinor);
       return h("div", { class: "panel" }, h("h2", {}, g.name),
         ...g.lines.map(l => h("div", { class: "row between" }, h("span", {}, `${l.qty} × ${l.name}`), h("span", {}, money(l.price * l.qty)))),
-        q ? [h("div", { class: "row between" }, h("span", { class: "muted" }, "Subtotal"), h("span", {}, money(q.subtotal ?? q.subtotalMinor))),
-          ...(q.breakdown || []).map(b => h("div", { class: "row between" }, h("span", { class: "muted" }, b.label), h("span", {}, "−" + money(b.amountMinor)))),
-          h("div", { class: "row between" }, h("b", {}, s.verified ? "Verified total" : "Estimated total"), h("b", {}, money(q.total ?? q.totalMinor)))] : loading(),
-        !s.result && h("form", { class: "promo-apply", onsubmit: async e => { e.preventDefault(); s.promo = e.currentTarget.promo.value.trim(); s.verified = null; draw(); await verify(s); draw(); } },
-          h("input", { name: "promo", value: s.promo, placeholder: "Promo code (optional)", "aria-label": `Promo code for ${g.name}`, maxlength: "24", autocomplete: "off" }), h("button", { class: "button ghost sm", type: "submit" }, "Apply"),
-          s.promoMsg && h("small", { class: s.promoOk ? "form-msg good" : "form-msg err", role: "status" }, s.promoMsg)),
-        s.est && !s.verified && h("p", { class: "muted small" }, `Estimated instantly by ${s.est.engine}. Verifying with the shop…`),
+        g.tierName && g.loyaltyPercent > 0 && h("p", { class: "perk good" }, `Loyalty tier ${g.tierName}: ${g.loyaltyPercent}% off is applied automatically.`),
+        unlock && h("p", { class: "perk" }, `Spend ${money(unlock.gap)} more to unlock ${unlock.label}.`),
+        promoBox(s),
+        n ? [...priceLines(n, { always: true }),
+          h("div", { class: "row between" }, h("b", {}, s.verified ? "Verified total" : "Estimated total"), h("b", { class: "checkout-total" }, money(n.totalMinor)))] : loading(),
+        s.est && !s.verified && h("p", { class: "muted small" }, `Estimated instantly by ${s.est.engine} (promo codes are confirmed by the shop's server). Verifying with the shop…`),
         s.verified && s.changed && h("div", { class: "notice err", role: "alert" }, "The verified price is different from your estimate. Please check the updated total and confirm again."),
         !g.acceptingOrders && h("div", { class: "notice err" }, "This shop is not accepting orders right now."),
         s.err && h("div", { class: "notice err", role: "alert" }, s.err));
     }),
-    open.length ? h("div", { class: "row" }, h("button", { class: "button", disabled: !allVerified() || open.some(s => !s.g.acceptingOrders) || undefined, onclick: place }, needsReconfirm() ? "Confirm updated total" : open.length > 1 ? `Confirm and place ${open.length} orders` : "Confirm and place order"),
+    open.length ? h("div", { class: "row" }, h("button", { class: "button", disabled: !allVerified() || busy() || open.some(s => !s.g.acceptingOrders) || undefined, onclick: place }, needsReconfirm() ? "Confirm updated total" : open.length > 1 ? `Confirm and place ${open.length} orders` : "Confirm and place order"),
       open.length > 1 && h("span", { class: "muted small" }, "Items from different shops become separate orders.")) : h("a", { class: "button", href: "/orders" }, "View my orders"));
+    onQuote?.(S);   // keeps the sticky "Review order" bar's total in step with what is shown here
   }
 
-  async function verify(s) {
-    const items = s.g.lines.map(l => ({ productId: l.productId, quantity: l.qty }));
+  const preview = (s, code) => api("/api/orders/preview", { method: "POST", body: { shopId: s.g.shopId, items: s.g.lines.map(l => ({ productId: l.productId, quantity: l.qty })), ...(code ? { promoCode: code } : {}) } });
+  const setPromo = (s, p) => { s.promo = p.code; s.promoInfo = { code: p.code, scope: p.scope, label: p.label || "", savingMinor: p.savingMinor ?? 0 }; };
+  const clearPromo = s => { s.promo = ""; s.promoInfo = null; };
+
+  async function applyPromo(s, raw) {
+    const code = String(raw || "").trim().toUpperCase();
+    if (!code) { s.promoMsg = "Enter a promo code first."; s.promoTone = "err"; return draw(); }
+    if (s.promoInfo && s.promoInfo.code === code) { s.promoMsg = `${code} is already applied.`; s.promoTone = ""; s.draft = ""; return draw(); }
+    s.applying = true; s.promoMsg = ""; draw();
     try {
-      const q = await api("/api/orders/preview", { method: "POST", body: { shopId: s.g.shopId, items, ...(s.promo ? { promoCode: s.promo } : {}) } });
-      s.promoOk = !!q.promo?.valid; s.promoMsg = q.promo ? (q.promo.valid ? `Code ${q.promo.code} applied.` : q.promo.message) : "";
-      s.changed = !!s.est && !s.promoOk && q.totalMinor !== s.est.total; s.verified = q; s.err = "";
+      const q = await preview(s, code), prev = s.promoInfo;
+      if (q.promo?.valid) {
+        setPromo(s, q.promo); s.verified = q; s.err = ""; s.draft = "";
+        s.promoTone = "good";
+        s.promoMsg = prev ? `${PROMO_KIND[q.promo.scope] || "Promo code"} ${q.promo.code} replaced ${prev.code}. Only one promo code can be used per order.` : `${PROMO_KIND[q.promo.scope] || "Promo code"} ${q.promo.code} applied. You save ${money(q.promo.savingMinor ?? 0)}.`;
+      } else {
+        // An invalid code never disturbs a code that already works: the earlier verified quote stays on screen.
+        s.promoTone = "err"; s.promoMsg = q.promo?.message || "That promo code is not valid for this order.";
+        if (prev) s.promoMsg += ` ${prev.code} is still applied.`; else s.verified = q;
+      }
+    } catch (e) { s.promoTone = "err"; s.promoMsg = e.message; }
+    s.applying = false; draw();
+  }
+  async function removePromo(s) {
+    const gone = s.promo; clearPromo(s); s.applying = true; s.promoMsg = ""; draw();
+    await verify(s); s.applying = false;
+    if (!s.err) { s.promoTone = ""; s.promoMsg = `Promo code ${gone} removed.`; }
+    draw();
+  }
+  /** Re-reads the Worker's quote for the current cart and promo code. A code that stopped being valid is dropped with the Worker's own reason. */
+  async function verify(s) {
+    try {
+      const q = await preview(s, s.promo);
+      if (s.promo && q.promo && !q.promo.valid) { s.promoTone = "err"; s.promoMsg = `${q.promo.message} The code was removed.`; clearPromo(s); }
+      else if (q.promo?.valid) setPromo(s, q.promo);
+      s.changed = !!s.est && !s.promo && q.totalMinor !== s.est.total; s.verified = q; s.err = "";
     } catch (e) { s.err = e.message; }
   }
   async function place(ev) {
@@ -119,11 +187,11 @@ export function mountCheckout(container, groups, onChange) {
     for (const s of S.filter(x => !x.result)) {
       const items = s.g.lines.map(l => ({ productId: l.productId, quantity: l.qty }));
       try {
-        const r = await api("/api/orders", { method: "POST", body: { shopId: s.g.shopId, items, ...(s.promoOk ? { promoCode: s.promo } : {}), idempotencyKey: s.key, checkoutGroup: group, expectedTotalMinor: s.verified.totalMinor ?? s.verified.total } });
+        const r = await api("/api/orders", { method: "POST", body: { shopId: s.g.shopId, items, ...(s.promo ? { promoCode: s.promo } : {}), idempotencyKey: s.key, checkoutGroup: group, expectedTotalMinor: s.verified.totalMinor ?? s.verified.total } });
         s.result = r; s.err = ""; cart.clearShop(s.g.uid); clearPayUi();   // a new order starts a fresh payment: forget the last opened QR view
       } catch (e) {
-        if (e.status === 409 && e.message.includes("price changed")) { await verify(s); s.changed = true; changedNow = true; s.err = ""; }
-        else if (e.status === 409 && /promo code/i.test(e.message)) { s.promoOk = false; s.promo = ""; s.promoMsg = e.message; await verify(s); s.changed = true; changedNow = true; s.err = ""; }
+        if (e.status === 409 && (e.data?.code === "PROMO_INVALID" || /promo code/i.test(e.message))) { clearPromo(s); s.promoTone = "err"; s.promoMsg = e.message; await verify(s); s.changed = true; changedNow = true; s.err = ""; }
+        else if (e.status === 409 && (e.data?.code === "TOTAL_CHANGED" || e.message.includes("price changed"))) { await verify(s); s.changed = true; changedNow = true; s.err = ""; }
         else s.err = e.message;
       }
     }

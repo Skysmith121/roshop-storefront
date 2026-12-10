@@ -9,7 +9,7 @@ export async function api(path, { method = "GET", body, headers = {}, form } = {
   let res;
   try { res = await fetch(path, opts); } catch { throw new Error("Network problem. Check your connection and try again."); }
   const data = await res.json().catch(() => ({}));
-  if (!res.ok) { const e = new Error(data.error || "Something went wrong."); e.status = res.status; throw e; }
+  if (!res.ok) { const e = new Error(data.error || "Something went wrong."); e.status = res.status; e.data = data; throw e; }
   return data;
 }
 
@@ -48,6 +48,25 @@ export const offeringBadge = c => c === OFFERING_BOTH ? h("span", { class: "offe
   : c && OFFERINGS.includes(c) ? offerPill(c) : null;
 
 export const money = n => "₱" + (n / 100).toLocaleString("en-PH", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+/* ---------- discount breakdown (shared by checkout, the sticky bar's order review and the order session) ----------
+   The Worker stores every saving as { type: "discount" | "loyalty" | "promo", scope?, code?, label, amountMinor }.
+   Orders placed before scope/code existed still render: a promo without a scope is simply called "Promo Code". */
+const PROMO_TITLE = { shop: "Shop Promo", platform: "Platform Promo" };
+export function discountLines(breakdown, discountMinor = 0) {
+  const out = (Array.isArray(breakdown) ? breakdown : []).filter(b => b && Number.isFinite(b.amountMinor) && b.amountMinor > 0).map(b => {
+    if (b.type === "promo") return { type: "promo", title: PROMO_TITLE[b.scope] || "Promo Code", detail: b.code || String(b.label || "").replace(/^Code\s+/i, ""), amountMinor: b.amountMinor };
+    if (b.type === "loyalty") return { type: "loyalty", title: "Loyalty Tier Discount", detail: String(b.label || ""), amountMinor: b.amountMinor };
+    return { type: "discount", title: "Shop Discount", detail: String(b.label || ""), amountMinor: b.amountMinor };
+  });
+  return !out.length && discountMinor > 0 ? [{ type: "savings", title: "Savings", detail: "", amountMinor: discountMinor }] : out;
+}
+/** Subtotal + one line per saving. Returns [] for an order with no savings unless `always` is set (the checkout card always shows its Subtotal). */
+export function priceLines({ subtotalMinor, discountMinor = 0, breakdown }, { always = false } = {}) {
+  const lines = discountLines(breakdown, discountMinor);
+  if (!lines.length && !always) return [];
+  return [h("div", { class: "row between pl" }, h("span", { class: "pl-title muted" }, "Subtotal"), h("span", { class: "pl-amt" }, money(subtotalMinor))),
+    ...lines.map(l => h("div", { class: "row between pl pl-" + l.type }, h("span", { class: "pl-title muted" }, l.title, l.detail && h("small", { class: "pl-detail" }, l.detail)), h("span", { class: "pl-amt" }, "−" + money(l.amountMinor))))];
+}
 export const pesosToMinor = v => Math.round(parseFloat(v) * 100);
 export const date = s => s ? new Date(s.replace(" ", "T") + "Z").toLocaleDateString(undefined, { year: "numeric", month: "short", day: "numeric" }) : "";
 export const label = s => String(s).replace(/_/g, " ").replace(/^\w/, c => c.toUpperCase());

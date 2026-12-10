@@ -346,9 +346,22 @@ async function shopPage(uid) {
     c.minus.setAttribute("aria-disabled", String(n <= 0));
     c.plus.setAttribute("aria-disabled", String(n >= MAX_QTY));
   };
-  function drawCart() {
+  // The Worker's verified product total (after shop discount, loyalty tier and promo code) from the open review, kept only while the cart still matches it.
+  let quote = null;
+  const itemsSig = () => JSON.stringify(Object.entries(items).sort());
+  const quoteSink = sig => st => {
+    const v = st[0] && !st[0].result ? st[0].verified : null;
+    quote = v && Number.isFinite(v.totalMinor) ? { sig, totalMinor: v.totalMinor, discountMinor: v.discountMinor || 0 } : null;
+    drawBar();
+  };
+  function drawBar() {
     cartBar.hidden = !count();
-    cartBar.replaceChildren(h("div", {}, h("b", {}, `${count()} item${count() === 1 ? "" : "s"}`), " · ", money(subtotal()), svc.isEstimate() ? " (estimate)" : ""), h("button", { class: "button", onclick: review }, "Review order"));
+    const q = quote && quote.sig === itemsSig() ? quote : null;
+    const total = q ? q.totalMinor + svc.subtotalMinor() : subtotal();
+    cartBar.replaceChildren(h("div", {}, h("b", {}, `${count()} item${count() === 1 ? "" : "s"}`), " · ", money(total), svc.isEstimate() ? " (estimate)" : "", q && q.discountMinor > 0 && h("div", { class: "cart-save" }, `Includes ${money(q.discountMinor)} in savings`)), h("button", { class: "button", onclick: review }, "Review order"));
+  }
+  function drawCart() {
+    drawBar();
     for (const id of Object.keys(ctl)) syncCtl(id);
     syncDock();
     syncProducts();
@@ -356,7 +369,7 @@ async function shopPage(uid) {
   const bump = (id, d) => { const n = Math.max(0, Math.min(MAX_QTY, (items[id] || 0) + d)); n ? items[id] = n : delete items[id]; persist(); drawCart(); };
   function review() {
     if (!state.me) { checkout.replaceChildren(h("div", { class: "notice" }, "Log in to place your order. ", h("a", { href: "/login?next=" + encodeURIComponent(location.pathname) }, "Log in"), " or ", h("a", { href: "/register" }, "create an account"), ".")); checkout.scrollIntoView(); return; }
-    if (!svc.hasAny) { reviewing = false; mountCheckout(checkout, [buildGroup(r, items)], afterProducts); }   // no services on this shop: exactly as before
+    if (!svc.hasAny) { reviewing = false; mountCheckout(checkout, [buildGroup(r, items)], afterProducts, quoteSink(itemsSig())); }   // no services on this shop: exactly as before
     else {
       // Products keep their own checkout; Robux via Plus / In-Game Gifting are separate orders, each with its own panel. All of them follow the cart from here on.
       reviewing = true; prodBox = null; prodSig = "";
@@ -376,7 +389,7 @@ async function shopPage(uid) {
     if (prodBox && sig === prodSig) return;
     if (!prodBox) { prodBox = h("div", {}); checkout.prepend(prodBox); }
     prodSig = sig;
-    mountCheckout(prodBox, [buildGroup(r, items)], afterProducts);
+    mountCheckout(prodBox, [buildGroup(r, items)], afterProducts, quoteSink(sig));
   }
   const canOrder = p => p.inStock && r.shop.acceptingOrders;
   // One quantity control for both views, so the cart, the sticky bar and the limits behave identically in Cards and Table.
