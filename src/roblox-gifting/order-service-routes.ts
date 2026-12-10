@@ -1,5 +1,6 @@
 import type { AuthUser, Env } from "../types";
 import { error } from "../security";
+import { previewServiceOrder } from "./service-discounts";
 import { createServiceOrder } from "./checkout-create";
 import { orderServiceView } from "./order-private-view";
 import { confirmFinalPrice } from "./staff-final-price";
@@ -35,6 +36,7 @@ export async function handleOrderServiceRoute(request: Request, env: Env, user: 
 
   if (seg[1] === "orders") {
     if (n === 3 && seg[2] === "service") return method === "POST" ? createServiceOrder(request, env, user) : error("Method not allowed.", 405);
+    if (n === 4 && seg[2] === "service" && seg[3] === "preview") return method === "POST" ? previewServiceOrder(request, env, user) : error("Method not allowed.", 405);
     if (n === 4 && seg[3] === "service") return method === "GET" ? orderServiceView(env, user, seg[2]) : error("Method not allowed.", 405);
     if (n === 4 && seg[3] === "final-price") return method === "POST" ? confirmFinalPrice(request, env, user, seg[2]) : error("Method not allowed.", 405);
     if (n === 4 && seg[3] === "delivery-proof") return method === "POST" ? uploadDeliveryProof(request, env, user, seg[2]) : error("Method not allowed.", 405);

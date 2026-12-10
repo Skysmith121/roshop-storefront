@@ -1,5 +1,17 @@
 import type { Env } from "../types";
 import { getCustomerGiftItem } from "./gifting-public";
+import { experiencePasses } from "./gamepasses";
+import { estimateGiftPriceMinor, readGiftingSettings } from "./gifting-pricing";
+
+async function livePass(env: Env, shopId: string, itemId: string) {
+  const [, expId, passId] = itemId.split(":");
+  const settings = await readGiftingSettings(env, shopId);
+  const f = settings.enabled && expId ? await experiencePasses(env, shopId, expId) : null;
+  const p = f?.result.ok ? f.result.passes.find(x => x.passId === passId) : undefined;
+  if (!f || !p) return null;
+  return { item: { id: itemId, kind: "gamepass" as const, name: p.name, description: "", robuxPrice: p.robuxPrice, estimatedPriceMinor: estimateGiftPriceMinor(p.robuxPrice, settings.rateMinorPer1000Robux) },
+    experience: { id: f.exp.id as string, title: f.exp.title as string }, settings, staffConfirmsFinalPrice: settings.pricingMode === "staff_confirmed" };
+}
 import { safeHttpsUrl } from "./roblox-parse";
 import { MAX_PRICE_MINOR } from "./service-input";
 import { fail, type CheckoutInput, type Outcome, type PreparedService } from "./checkout-types";
@@ -23,7 +35,9 @@ export async function prepareGifting(env: Env, shopId: string, input: CheckoutIn
   let expTitle = "";
 
   for (const sel of input.items) {
-    const found = await getCustomerGiftItem(env, shopId, sel.itemId);
+    const isPass = sel.itemId.startsWith("gp:");
+    if (isPass && sel.quantity !== 1) return fail(400, "A gamepass can only be gifted once per order.");
+    const found = isPass ? await livePass(env, shopId, sel.itemId) : await getCustomerGiftItem(env, shopId, sel.itemId);
     if (!found) return fail(409, "One of the selected items is no longer available.", "ITEM_UNAVAILABLE");
     if (experienceId === null) { experienceId = found.experience.id; staffConfirms = found.staffConfirmsFinalPrice; rate = found.settings.rateMinorPer1000Robux; expTitle = found.experience.title; }
     else if (experienceId !== found.experience.id) return fail(400, "Gift items from one game per order. Place a separate order for the other game.", "MIXED_EXPERIENCES");

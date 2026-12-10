@@ -17,7 +17,7 @@ export interface GiftingSettings {
 }
 
 export const DEFAULT_GIFTING_SETTINGS: GiftingSettings = {
-  enabled: false, rateMinorPer1000Robux: 0, pricingMode: "staff_confirmed", showRegionalPricingDisclaimer: true, allowCustomGame: false, note: "",
+  enabled: false, rateMinorPer1000Robux: 40_000, pricingMode: "staff_confirmed", showRegionalPricingDisclaimer: true, allowCustomGame: false, note: "",
 };
 
 /** Whole centavos, rounded up. Returns null when the shop has no rate yet. */
@@ -31,7 +31,7 @@ export async function readGiftingSettings(env: Env, shopId: string): Promise<Gif
     FROM shop_gifting_settings WHERE shop_id=?`).bind(shopId).first<any>();
   if (!r) return { ...DEFAULT_GIFTING_SETTINGS };
   return {
-    enabled: !!r.enabled, rateMinorPer1000Robux: r.rate_minor_per_1000_robux, pricingMode: r.require_staff_price_confirmation ? "staff_confirmed" : "estimated",
+    enabled: !!r.enabled, rateMinorPer1000Robux: r.rate_minor_per_1000_robux > 0 ? r.rate_minor_per_1000_robux : DEFAULT_GIFTING_SETTINGS.rateMinorPer1000Robux, pricingMode: r.require_staff_price_confirmation ? "staff_confirmed" : "estimated",
     showRegionalPricingDisclaimer: !!r.show_regional_pricing_disclaimer, allowCustomGame: !!r.allow_custom_game, note: r.note ?? "",
   };
 }

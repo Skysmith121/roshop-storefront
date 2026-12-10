@@ -26,6 +26,8 @@ export async function listCustomerGifting(env: Env, shopId: string): Promise<Cus
   const rows = (await env.DB.prepare(`SELECT i.id,i.kind,i.name,i.description,i.robux_price,u.id AS exp_id,u.place_id,u.title,u.icon_url,u.verified
     ${JOIN} WHERE i.shop_id=? AND i.active=1 ORDER BY u.sort_order,u.id,i.sort_order,i.created_at,i.id`).bind(shopId).all<any>()).results;
   const byExp = new Map<string, CustomerGiftExperience>();
+  const games = (await env.DB.prepare("SELECT id,place_id,title,icon_url,verified FROM shop_experiences_usable WHERE shop_id=? ORDER BY sort_order,id").bind(shopId).all<any>()).results;
+  for (const g of games) byExp.set(g.id, { id: g.id, placeId: g.place_id, title: g.title, iconUrl: g.icon_url ?? null, gameUrl: robloxGameUrl(g.place_id), verified: !!g.verified, items: [] });
   for (const r of rows) {
     let e = byExp.get(r.exp_id);
     if (!e) { e = { id: r.exp_id, placeId: r.place_id, title: r.title, iconUrl: r.icon_url ?? null, gameUrl: robloxGameUrl(r.place_id), verified: !!r.verified, items: [] }; byExp.set(r.exp_id, e); }

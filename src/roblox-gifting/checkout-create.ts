@@ -8,6 +8,8 @@ import { parseCheckoutInput } from "./checkout-input";
 import { resolveRecipient } from "./checkout-recipient";
 import { prepareRobuxPlus } from "./checkout-robux-plus";
 import { prepareGifting } from "./checkout-gifting";
+import { serviceQuote } from "./service-discounts";
+import * as Promos from "../promos";
 import { reserveTierUnit, returnTierUnit } from "./service-stock";
 import { fail, type Failure } from "./checkout-types";
 
@@ -39,7 +41,8 @@ async function orderResponse(env: Env, orderId: string, shop: { id: string; paym
  * and stock is taken with a conditional update and returned if anything after it fails.
  */
 export async function createServiceOrder(request: Request, env: Env, user: AuthUser): Promise<Response> {
-  const parsed = parseCheckoutInput(await readJson(request));
+  const body: any = await readJson(request);
+  const parsed = parseCheckoutInput(body);
   if (!parsed.ok) return failure(parsed);
   const input = parsed.value;
 
@@ -64,6 +67,10 @@ export async function createServiceOrder(request: Request, env: Env, user: AuthU
   const selectionJson = JSON.stringify(p.selectionSnapshot);
   if (selectionJson.length > 8000) return failure(fail(400, "This order is too large. Remove some items.", "ORDER_TOO_LARGE"));
 
+  const q = await serviceQuote(env, shop.id, user.id, p.totalMinor, body.promoCode, body.promoScope);
+  if (q.promo && !q.promo.ok) return failure(fail(409, q.promo.message, "PROMO_INVALID"));
+  if (Number.isSafeInteger(body.expectedTotalMinor) && body.expectedTotalMinor !== q.total) return failure(fail(409, "The total changed. Please review it and confirm again.", "TOTAL_CHANGED"));
+
   // 3. Take one unit of tier stock (finite stock only).
   if (p.reserveTierStock && p.tierId && !await reserveTierUnit(env, shop.id, p.tierId)) return failure(fail(409, "That Robux amount just went out of stock.", "OUT_OF_STOCK"));
   const giveBack = async () => { if (p.reserveTierStock && p.tierId) await returnTierUnit(env, p.tierId); };
@@ -71,12 +78,16 @@ export async function createServiceOrder(request: Request, env: Env, user: AuthU
   // 4. One atomic write: the order with its frozen snapshots, its line(s) and its service details.
   const orderId = id("ord_"), ref = makeRef("SF-");
   const profileUrl = r.snapshot.robloxId ? robloxProfileUrl(r.snapshot.robloxId) : null;
+  if (q.promo?.ok) {
+    const held = await Promos.reserveRedemption(env, { promoId: q.promo.promoId, orderId, customerId: user.id, shopId: shop.id, saving: q.promo.saving }).catch(() => false);
+    if (!held) { await giveBack(); return failure(fail(409, "That promo code is no longer available.", "PROMO_INVALID")); }
+  }
   try {
     await env.DB.batch([
       env.DB.prepare(`INSERT INTO orders(id,reference,shop_id,customer_account_id,status,subtotal_minor,discount_minor,total_minor,currency,discount_breakdown,idempotency_key,checkout_group,loyalty_tier_snapshot,
           recipient_username,recipient_roblox_id,recipient_display_name,recipient_avatar_url,recipient_profile_url,experience_snapshot,estimated_price,confirmed_final_price)
-        VALUES(?,?,?,?,'awaiting_payment',?,0,?,?,'[]',?,?,'',?,?,?,?,?,?,?,NULL)`)
-        .bind(orderId, ref, shop.id, user.id, p.totalMinor, p.totalMinor, p.currency, input.idempotencyKey, input.checkoutGroup,
+        VALUES(?,?,?,?,'awaiting_payment',?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,NULL)`)
+        .bind(orderId, ref, shop.id, user.id, q.subtotal, q.discount, q.total, p.currency, JSON.stringify(q.breakdown), input.idempotencyKey, input.checkoutGroup, q.tierName,
           r.snapshot.username, r.snapshot.robloxId, r.snapshot.displayName, r.snapshot.avatarUrl, profileUrl,
           p.experienceSnapshot ? JSON.stringify(p.experienceSnapshot) : null, p.estimatedPriceMinor),
       ...p.lines.map(l => env.DB.prepare("INSERT INTO order_items(id,order_id,product_id,product_name_snapshot,unit_price_minor,quantity,line_total_minor) VALUES(?,?,NULL,?,?,?,?)").bind(id("itm_"), orderId, l.name, l.unitPriceMinor, l.quantity, l.lineTotalMinor)),
@@ -85,6 +96,7 @@ export async function createServiceOrder(request: Request, env: Env, user: AuthU
     ]);
   } catch {
     await giveBack();
+    if (q.promo?.ok) await Promos.releaseRedemption(env, orderId);
     const raced = await env.DB.prepare("SELECT id FROM orders WHERE customer_account_id=? AND idempotency_key=?").bind(user.id, input.idempotencyKey).first<{ id: string }>();
     if (raced) return orderResponse(env, raced.id, shop, true);
     return error("Could not place the order. Please try again.", 500);

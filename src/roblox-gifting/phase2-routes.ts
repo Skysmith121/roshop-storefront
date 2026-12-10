@@ -1,5 +1,6 @@
 import type { AuthUser, Env } from "../types";
 import { error, assertSameOrigin } from "../security";
+import { publicGamepasses, ownerRefreshGamepasses } from "./gamepasses";
 import { publicExperiences } from "./experience-public";
 import { ownerListExperiences } from "./experience-owner-read";
 import { createExperience, deleteExperience, reorderExperiences, updateExperience } from "./experience-owner-write";
@@ -39,6 +40,7 @@ import { publicInGameGifting } from "./gifting-public";
 export async function handleShopServicesPublicRoute(_request: Request, env: Env, method: string, seg: string[]): Promise<Response | null> {
   if (method !== "GET" || seg[0] !== "api" || seg[1] !== "marketplace" || seg[2] !== "shops" || !seg[3]) return null;
   const uid = seg[3];
+  if (seg.length === 7 && seg[4] === "experiences" && seg[6] === "gamepasses") return publicGamepasses(env, uid, seg[5]);
   if (seg.length === 5 && seg[4] === "experiences") return publicExperiences(env, uid);
   if (seg.length === 6 && seg[4] === "services" && seg[5] === "robux-plus") return publicRobuxPlus(env, uid);
   if (seg.length === 6 && seg[4] === "services" && seg[5] === "in-game-gifting") return publicInGameGifting(env, uid);
@@ -48,6 +50,7 @@ export async function handleShopServicesPublicRoute(_request: Request, env: Env,
 export async function handleShopServicesOwnerRoute(request: Request, env: Env, user: AuthUser, method: string, seg: string[]): Promise<Response | null> {
   if (seg[0] !== "api" || seg[1] !== "shops" || !seg[2] || seg[2] === "mine") return null;
   const shopId = seg[2], area = seg[3], n = seg.length;
+  if (area === "experiences" && seg.length === 6 && seg[5] === "gamepasses" && method === "POST") return ownerRefreshGamepasses(request, env, user, shopId, seg[4]);
   const isExperiences = area === "experiences" && n >= 4 && n <= 5;
   const isServices = area === "services" && n >= 5 && n <= 7 && (seg[4] === "robux-plus" || seg[4] === "in-game-gifting");
   if (!isExperiences && !isServices) return null;

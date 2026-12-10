@@ -51,7 +51,7 @@ export function parseCheckoutInput(b: any): Outcome<CheckoutInput> {
   if (!Array.isArray(b.items) || b.items.length < 1 || b.items.length > MAX_GIFT_LINES) return fail(400, `Choose between 1 and ${MAX_GIFT_LINES} items to gift.`);
   const seen = new Set<string>(), items: { itemId: string; quantity: number }[] = [];
   for (const it of b.items) {
-    if (!it || typeof it.itemId !== "string" || !it.itemId || it.itemId.length > 64) return fail(400, "Invalid gift item.");
+    if (!it || typeof it.itemId !== "string" || !it.itemId || it.itemId.length > 96) return fail(400, "Invalid gift item.");
     if (!Number.isSafeInteger(it.quantity) || it.quantity < 1 || it.quantity > MAX_QUANTITY) return fail(400, `Quantity must be between 1 and ${MAX_QUANTITY}.`);
     if (seen.has(it.itemId)) return fail(400, "Each item can only be listed once. Change its quantity instead.");
     seen.add(it.itemId);
