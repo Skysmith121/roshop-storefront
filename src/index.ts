@@ -8,6 +8,7 @@ import * as Loyalty from "./loyalty";
 import * as Orders from "./orders";
 import * as Premium from "./premium";
 import { setPartner } from "./partner/routes";
+import { searchProfiles } from "./profile-search/search";
 import * as Checkout from "./premiumCheckout";
 import * as Notifications from "./notifications";
 import * as Admin from "./admin";
@@ -36,6 +37,7 @@ async function route(request: Request, env: Env): Promise<Response> {
   { const r = await handleShopServicesPublicRoute(request, env, method, seg); if (r) return r; }
 
   /* ---- public ---- */
+  if (method === "GET" && a === "profile-search") return searchProfiles(env, url);
   if (method === "GET" && a === "profiles") return Profiles.getProfile(env, seg.slice(2).join("/"));
   if (method === "GET" && a === "marketplace") {
     if (b === "shops" && seg.length === 3) return Market.listShops(env, url);
