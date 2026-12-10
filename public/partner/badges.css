@@ -1,0 +1,8 @@
+.trust-icon{width:1.15em;height:1.15em;flex:none;display:block}
+.trust-name{display:flex;align-items:center;gap:.3em;min-width:0}
+.trust-name>a{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.trust-mark{flex:none;position:relative;z-index:2;font-size:clamp(.85em,2.5vw,1em)}
+.trust-row{display:flex;flex-wrap:wrap;justify-content:inherit;gap:.4em;margin-block:.35em .6em}
+.badge.trust{gap:.35em;font-size:clamp(.75rem,.7rem + .3vw,.875rem)}
+.badge.trust.partner{color:inherit;border-color:#7c4ddb;background:color-mix(in srgb,#7c4ddb 14%,transparent)}
+.badge.trust.owner{color:inherit;border-color:#cf8a05;background:color-mix(in srgb,#e3b71c 16%,transparent);vertical-align:middle}
