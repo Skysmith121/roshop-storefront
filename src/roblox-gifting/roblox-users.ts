@@ -37,9 +37,11 @@ export async function lookupRobloxUser(rawUsername: string): Promise<UserLookup>
   if (hit) return hit.status === "found" ? { ...hit, cached: true } : hit;
 
   const found = await robloxPost<{ data?: { id?: number; name?: string; displayName?: string }[] }>(
-    "https://users.roblox.com/v1/usernames/users", { usernames: [name], excludeBannedUsers: true });
+    "https://users.roblox.com/v1/usernames/users", { usernames: [name], excludeBannedUsers: false });
   if (!found.ok) return found.reason === "not_found" ? { status: "not_found" } : { status: found.reason };
-  const user = Array.isArray(found.json?.data) ? found.json.data[0] : undefined;
+  const rows = Array.isArray(found.json?.data) ? found.json.data : [];
+  // Roblox echoes the requested name back as requestedUsername; prefer the exact (case-insensitive) match, never a stray row.
+  const user = rows.find((r: any) => typeof r?.name === "string" && r.name.toLowerCase() === key) ?? rows[0];
   const id = user && Number.isSafeInteger(Number(user.id)) && Number(user.id) > 0 ? String(user.id) : null;
   if (!id || !isNumericId(id)) { const miss: UserLookup = { status: "not_found" }; cache.set(key, miss, NEGATIVE_TTL_MS); return miss; }
 

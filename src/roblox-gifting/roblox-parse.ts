@@ -4,7 +4,7 @@
  */
 
 const PLACE_ID_RE = /^[1-9]\d{0,15}$/;
-const ROBLOX_NAME_RE = /^[A-Za-z0-9_]{3,20}$/;                 // what Roblox itself allows; used to decide whether a lookup is worth making
+const ROBLOX_NAME_RE = /^[A-Za-z0-9_]{3,45}$/;                 // letters, digits and any number of underscores, 3-45 characters (e.g. roblox_user_809321520); used to decide whether a lookup is worth making
 const CONTROL_CHARS = /[\u0000-\u001F\u007F\u200B-\u200F\u202A-\u202E\u2066-\u2069\uFEFF]/g;
 
 /** NFC-normalises, strips control and invisible characters, trims. Returns null for non-strings. */
@@ -28,7 +28,7 @@ export function parsePlaceId(input: unknown): string | null {
   return m && PLACE_ID_RE.test(m[1]) ? m[1] : null;
 }
 
-/** True when the name has the shape Roblox usernames have (3-20 letters, digits, underscores), so asking Roblox about it can succeed. */
+/** True when the name has an acceptable username shape (3-45 letters, digits, underscores; multiple underscores allowed), so asking Roblox about it can succeed. */
 export function isLookupableRobloxName(name: string): boolean {
   return ROBLOX_NAME_RE.test(name);
 }
