@@ -532,6 +532,88 @@ async function applyPage(ref) {
 }
 
 /* ---------- customer orders ---------- */
+/* Order card helpers (My orders): readable payment steps, copy buttons and a friendlier proof upload. Frontend only. */
+const PAYING = ["awaiting_payment", "pending", "payment_review"];
+
+function copyButton(text, what, label = "Copy") {
+  return h("button", { class: "button sm ghost copy-btn", type: "button", "aria-label": `Copy ${what}`, onclick: async e => {
+    const btn = e.currentTarget;
+    try { await navigator.clipboard.writeText(String(text)); btn.textContent = "Copied ✓"; toast(`${what[0].toUpperCase()}${what.slice(1)} copied.`); setTimeout(() => { btn.textContent = label; }, 1800); }
+    catch { toast("Could not copy. Select and copy it manually.", true); }
+  } }, label);
+}
+
+/** Splits "1. … 2. … 3. …" run-on instructions into steps. Only a 1, 2, 3… sequence counts, so amounts and other numbers are never split. */
+function parsePaySteps(raw) {
+  const text = String(raw || "").replace(/\r/g, "").trim();
+  const marks = []; let expect = 1, m;
+  const re = /(^|\s)(\d{1,2})[.)]\s+(?=\S)/g;
+  while ((m = re.exec(text))) if (Number(m[2]) === expect) { marks.push({ at: m.index + m[1].length, end: re.lastIndex }); expect++; }
+  if (marks.length < 2) return { intro: text, steps: [] };
+  const steps = marks.map((mk, i) => text.slice(mk.end, i + 1 < marks.length ? marks[i + 1].at : undefined).trim()).filter(Boolean);
+  let intro = text.slice(0, marks[0].at).trim();
+  if (/^how to pay\b[^\n.:]*[.:]?$/i.test(intro)) intro = "";   // the card already has its own "How to pay" heading
+  return { intro, steps };
+}
+
+function howToPay(o) {
+  const { intro, steps } = parsePaySteps(o.payment_instructions || "Contact the shop for payment instructions.");
+  return h("details", { class: "pay-how", open: o.status !== "payment_review" },
+    h("summary", {}, "How to pay"),
+    h("div", { class: "stack" },
+      intro && h("p", { class: "small" }, intro),
+      steps.length ? h("ol", { class: "pay-steps" }, steps.map(t => h("li", {}, t))) : null));
+}
+
+function proofBox(o) {
+  const MAX = 3 * 1024 * 1024, OK = ["image/jpeg", "image/png", "image/webp", "application/pdf"];
+  const kb = n => n >= 1048576 ? (n / 1048576).toFixed(1) + " MB" : Math.max(1, Math.round(n / 1024)) + " KB";
+  let file = null, previewUrl = null;
+  const msg = h("p", { class: "form-msg", role: "status", "aria-live": "polite" });
+  const thumb = h("img", { class: "proof-thumb", alt: "", hidden: true });
+  const nameEl = h("span", { class: "proof-name" });
+  const chosen = h("div", { class: "proof-chosen", hidden: true }, thumb, nameEl);
+  const send = h("button", { class: "button sm", type: "button", disabled: true }, "Upload proof");
+  const clear = h("button", { class: "button sm ghost", type: "button", hidden: true }, "Remove");
+  const input = h("input", { type: "file", class: "proof-input", accept: OK.join(","), "aria-label": "Upload payment proof for " + o.reference });
+  const zone = h("label", { class: "proof-zone" }, h("span", { class: "proof-zone-icon", "aria-hidden": "true" }, "⬆"),
+    h("b", {}, o.status === "payment_review" ? "Replace your proof" : "Choose a file or drop it here"), h("small", { class: "muted" }, "JPEG, PNG, WebP or PDF · up to 3 MB"), input);
+
+  const reset = () => {
+    file = null; input.value = ""; if (previewUrl) { URL.revokeObjectURL(previewUrl); previewUrl = null; }
+    thumb.hidden = true; thumb.removeAttribute("src"); chosen.hidden = true; clear.hidden = true; send.disabled = true;
+  };
+  const fail = text => { reset(); msg.className = "form-msg err"; msg.textContent = text; };
+  const pick = f => {
+    if (!f) return;
+    if (!OK.includes(f.type)) return fail("That file type is not accepted. Use a JPEG, PNG, WebP or PDF.");
+    if (f.size > MAX) return fail(`That file is ${kb(f.size)}. The limit is 3 MB.`);
+    reset(); file = f; msg.className = "form-msg"; msg.textContent = "";
+    nameEl.textContent = `${f.name} · ${kb(f.size)}`;
+    if (f.type.startsWith("image/")) { previewUrl = URL.createObjectURL(f); thumb.src = previewUrl; thumb.hidden = false; }
+    chosen.hidden = false; clear.hidden = false; send.disabled = false;
+  };
+  input.addEventListener("change", () => pick(input.files[0]));
+  clear.addEventListener("click", () => { reset(); msg.textContent = ""; });
+  ["dragenter", "dragover"].forEach(ev => zone.addEventListener(ev, e => { e.preventDefault(); zone.classList.add("drag"); }));
+  ["dragleave", "drop"].forEach(ev => zone.addEventListener(ev, e => { e.preventDefault(); zone.classList.remove("drag"); }));
+  zone.addEventListener("drop", e => pick(e.dataTransfer?.files?.[0]));
+  send.addEventListener("click", async () => {
+    if (!file) return;
+    send.disabled = true; clear.disabled = true; msg.className = "form-msg"; msg.textContent = "Uploading…";
+    const fd = new FormData(); fd.append("orderId", o.id); fd.append("file", file);
+    try { await api("/api/payment-proofs", { method: "POST", form: fd }); clearPayUi(); toast("Proof submitted. The shop will review it."); state.render(); }
+    catch (err) { clear.disabled = false; send.disabled = false; msg.className = "form-msg err"; msg.textContent = err.message; }
+  });
+
+  const review = o.status === "payment_review";
+  return h("section", { class: "proof-box" },
+    h("div", { class: "row between" }, h("b", {}, review ? "Proof submitted" : o.proof_required ? "Payment proof required" : "Payment proof (optional)"),
+      h("span", { class: "badge " + (review ? "ok" : o.proof_required ? "warn" : "") }, review ? "Waiting for shop review" : o.proof_required ? "Needed to continue" : "Speeds up verification")),
+    zone, chosen, h("div", { class: "row" }, send, clear), msg,
+    h("small", { class: "muted" }, "Private. Deleted when the order completes."));
+}
+
 async function ordersPage() {
   if (!state.me) return needLogin();
   if (new URLSearchParams(location.search).get("view") === "premium") return premiumOrdersView(show);   // Orders > Premium Activation (public/premium.js)
@@ -539,14 +621,21 @@ async function ordersPage() {
   prunePayUi(orders.filter(o => ["awaiting_payment", "pending", "payment_review"].includes(o.status)).map(o => o.id));   // forget a saved QR view whose order is no longer waiting for payment
   const item = o => {
     const det = h("div", { class: "stack" });
-    return h("article", { class: "item" }, h("div", { class: "row between" }, h("b", {}, o.reference), statusBadge(o.status)), h("div", { class: "muted small" }, `${o.shop_name} · ${date(o.created_at)}`),
-      h("div", { class: "row between" }, h("span", {}, "Total"), h("b", {}, money(o.total_minor))), o.discount_minor ? h("div", { class: "muted small" }, `Includes ${money(o.discount_minor)} in savings`) : null,
-      ["awaiting_payment", "pending", "payment_review"].includes(o.status) && h("div", { class: "notice small" }, h("b", {}, "How to pay: "), o.payment_instructions || "Contact the shop for payment instructions."),
-      ["awaiting_payment", "pending", "payment_review"].includes(o.status) && o.payment_qr && qrPanel({ orderId: o.id, qr: o.payment_qr, shopName: o.shop_name }),
-      h("details", { ontoggle: async e => { if (!e.target.open || det.children.length) return; det.append(loading()); try { const r = await api(`/api/orders/${o.id}/items`); det.replaceChildren(...r.items.map(x => h("div", { class: "row between small" }, h("span", {}, `${x.quantity} × ${x.name}`), h("span", {}, money(x.line_total_minor))))); } catch (err) { det.replaceChildren(errorPanel(err)); } } }, h("summary", {}, "Items"), det),
-      proofsEnabled && ["awaiting_payment", "payment_review"].includes(o.status) && h("div", { class: "item" }, h("b", {}, o.proof_required ? "Payment proof required" : "Payment proof (optional)"), h("input", { type: "file", accept: "image/jpeg,image/png,image/webp,application/pdf", "aria-label": "Upload payment proof for " + o.reference, onchange: async e => { const f = e.target.files[0]; if (!f) return; const fd = new FormData(); fd.append("orderId", o.id); fd.append("file", f); try { await api("/api/payment-proofs", { method: "POST", form: fd }); clearPayUi(); toast("Proof submitted. The shop will review it."); state.render(); } catch (err) { toast(err.message, true); e.target.value = ""; } } }), h("small", { class: "muted" }, "JPEG, PNG, WebP or PDF, up to 3 MB. Private; deleted when the order completes.")),
+    const paying = PAYING.includes(o.status);
+    const canProof = proofsEnabled && ["awaiting_payment", "payment_review"].includes(o.status);
+    return h("article", { class: "item order-card" },
+      h("div", { class: "row between" }, h("div", { class: "row" }, h("b", {}, o.reference), paying && copyButton(o.reference, "order reference")), statusBadge(o.status)),
+      h("div", { class: "muted small" }, `${o.shop_name} · ${date(o.created_at)}`),
+      h("div", { class: "order-total" }, h("span", {}, paying ? "Total due" : "Total"), h("div", { class: "row" }, h("b", { class: "order-amount" }, money(o.total_minor)), paying && copyButton((o.total_minor / 100).toFixed(2), "exact amount", "Copy amount"))),
+      o.discount_minor ? h("div", { class: "muted small" }, `Includes ${money(o.discount_minor)} in savings`) : null,
+      h("details", { class: "order-items", ontoggle: async e => { if (!e.target.open || det.children.length) return; det.append(loading()); try { const r = await api(`/api/orders/${o.id}/items`); det.replaceChildren(...r.items.map(x => h("div", { class: "row between small" }, h("span", {}, `${x.quantity} × ${x.name}`), h("span", {}, money(x.line_total_minor))))); } catch (err) { det.replaceChildren(errorPanel(err)); } } }, h("summary", {}, "View items"), det),
+      paying && h("div", { class: "pay-now" },
+        h("h3", {}, "Pay now"),
+        howToPay(o),
+        o.payment_qr && qrPanel({ orderId: o.id, qr: o.payment_qr, shopName: o.shop_name }),
+        canProof && proofBox(o)),
       h("div", { class: "row" }, h("a", { class: "button sm ghost", href: "/help?order=" + o.reference }, "Get help"), h("a", { class: "button sm ghost", href: "/help?topic=payments" }, "Payment help")),
-      ["awaiting_payment", "pending", "payment_review"].includes(o.status) && h("button", { class: "button sm danger", onclick: async () => { if (!confirm("Cancel this order?")) return; try { await api(`/api/orders/${o.id}/status`, { method: "POST", body: { status: "cancelled" } }); toast("Order cancelled."); state.render(); } catch (e) { toast(e.message, true); } } }, "Cancel order"));
+      paying && h("div", { class: "order-cancel" }, h("button", { class: "button sm danger", onclick: async () => { if (!confirm("Cancel this order?")) return; try { await api(`/api/orders/${o.id}/status`, { method: "POST", body: { status: "cancelled" } }); toast("Order cancelled."); state.render(); } catch (e) { toast(e.message, true); } } }, "Cancel order")));
   };
   show(h("div", { class: "section stack" }, h("h1", {}, "My orders"), ordersSwitch("orders"), orders.length ? orders.map(item) : empty("You have not placed any orders yet.", "Orders you place will show up here.")));
 }

@@ -886,3 +886,27 @@ html.qr-lock,html.qr-lock body{overflow:hidden}
 .svc-owner-game{display:flex;align-items:center;gap:.75rem;min-width:0}
 .svc-owner-title{display:grid;gap:.3rem;min-width:0;overflow-wrap:anywhere}
 .svc-owner-price{text-align:right;flex:none}
+
+/* ---- My orders: order card payment flow (public/app.js ordersPage) ---- */
+.order-card .copy-btn{min-height:1.9rem;padding:.1rem .6rem;font-size:var(--fs-caption)}
+.order-total{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:.5rem;padding:.6rem .8rem;border:1px solid var(--line-soft);border-radius:var(--r);background:var(--bg-raise)}
+.order-amount{font-size:1.35rem;color:var(--strong);font-variant-numeric:tabular-nums}
+.order-items>summary,.pay-how>summary{min-height:2.25rem}
+.pay-now{display:grid;gap:.9rem;padding-top:.9rem;border-top:1px solid var(--line-soft);min-width:0}
+.pay-now>h3{margin:0;font-size:1.05rem;color:var(--strong)}
+.pay-how{border:1px solid var(--line-soft);border-radius:var(--r);background:var(--bg-raise);padding:0 .9rem}
+.pay-how[open]{padding-bottom:.8rem}
+.pay-steps{margin:0;padding:0;list-style:none;display:grid;gap:.55rem;counter-reset:pay}
+.pay-steps li{counter-increment:pay;display:grid;grid-template-columns:1.6rem minmax(0,1fr);gap:.6rem;align-items:start;color:var(--text);overflow-wrap:anywhere}
+.pay-steps li::before{content:counter(pay);display:inline-flex;align-items:center;justify-content:center;width:1.6rem;height:1.6rem;border-radius:50%;background:var(--surface-2);color:var(--strong);font-size:var(--fs-caption);font-weight:750}
+.proof-box{display:grid;gap:.7rem;padding:.9rem;border:1px solid var(--line);border-radius:var(--r);background:var(--bg-raise);min-width:0}
+.proof-zone{position:relative;display:grid;justify-items:center;gap:.25rem;padding:1.1rem 1rem;text-align:center;border:2px dashed var(--line);border-radius:var(--r);cursor:pointer;transition:border-color .15s,background .15s}
+.proof-zone:hover,.proof-zone.drag,.proof-zone:focus-within{border-color:var(--accent);background:color-mix(in srgb,var(--accent) 8%,transparent)}
+.proof-zone-icon{font-size:1.3rem;color:var(--accent-strong)}
+.proof-input{position:absolute;inset:0;width:100%;height:100%;opacity:0;cursor:pointer}
+.proof-chosen{display:flex;align-items:center;gap:.7rem;min-width:0}
+.proof-chosen[hidden],.proof-thumb[hidden]{display:none}
+.proof-thumb{width:3rem;height:3rem;object-fit:cover;border-radius:.4rem;border:1px solid var(--line)}
+.proof-name{min-width:0;overflow-wrap:anywhere;font-size:var(--fs-meta)}
+.proof-box .form-msg:empty{display:none}
+.order-cancel{display:flex;justify-content:flex-end;padding-top:.7rem;border-top:1px solid var(--line-soft)}
