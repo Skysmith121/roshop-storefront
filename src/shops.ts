@@ -4,8 +4,12 @@ import { imageInfo } from "./images";
 import { ICONS, COLORS, getSettings, effectiveTiers, tierFor, isPremium } from "./loyalty";
 import { shopAccess } from "./staff";
 
-/** The only offerings the marketplace supports. */
-export const CATEGORIES = ["Robux via Plus", "In-Game Gifting"];
+/** The two offerings the marketplace filters by (must match OFFERINGS in public/core.js). */
+export const OFFERINGS = ["Robux via Plus", "In-Game Gifting"];
+/** Stored for a shop that sells both offerings. It is listed under either offering filter and shown as both badges. */
+export const OFFERING_BOTH = "Both";
+/** Every offering value a shop or an application may store (must match OFFERING_CHOICES in public/core.js). */
+export const CATEGORIES = [...OFFERINGS, OFFERING_BOTH];
 /** Shops created before this restriction may still carry an old category; public views hide it until the owner picks a supported one. */
 export const publicCategory = (c: unknown) => (typeof c === "string" && CATEGORIES.includes(c) ? c : "");
 const OPEN = ["pending_approval", "under_review", "requires_changes"];

@@ -1,6 +1,6 @@
 import type { Env, AuthUser } from "./types";
 import { json, error, validUid, premiumSql } from "./security";
-import { CATEGORIES, publicCategory } from "./shops";
+import { CATEGORIES, OFFERINGS, OFFERING_BOTH, publicCategory } from "./shops";
 import { currentTier, effectiveTiers, isPremium, getSettings } from "./loyalty";
 
 const esc = (s: string) => s.replace(/[\\%_]/g, m => "\\" + m);
@@ -30,12 +30,17 @@ export async function listShops(env: Env, url: URL) {
   const sort = url.searchParams.get("sort") === "new" ? "new" : "popular";
   const page = Math.min(Math.max(parseInt(url.searchParams.get("page") || "1", 10) || 1, 1), 200);
   const where: string[] = [], binds: unknown[] = [];
-  if (category) { if (!CATEGORIES.includes(category)) return error("Unknown category."); where.push("s.category=?"); binds.push(category); }
+  if (category) {
+    if (!CATEGORIES.includes(category)) return error("Unknown category.");
+    // A shop that sells both offerings belongs under either offering filter.
+    if (category === OFFERING_BOTH) { where.push("s.category=?"); binds.push(category); }
+    else { where.push("s.category IN (?,?)"); binds.push(category, OFFERING_BOTH); }
+  }
   if (q) { where.push("(s.name LIKE ? ESCAPE '\\' OR s.description LIKE ? ESCAPE '\\')"); binds.push(`%${esc(q)}%`, `%${esc(q)}%`); }
   // Premium never changes ranking: ordering is by activity or recency only.
   const order = sort === "new" ? "s.created_at DESC" : "completed_orders DESC, s.name COLLATE NOCASE";
   const rows = (await env.DB.prepare(`${CARD}${where.length ? " AND " + where.join(" AND ") : ""} ORDER BY ${order} LIMIT 25 OFFSET ?`).bind(...binds, (page - 1) * 24).all<any>()).results;
-  return json({ shops: rows.slice(0, 24).map(cardOut), hasMore: rows.length > 24, page, categories: CATEGORIES });
+  return json({ shops: rows.slice(0, 24).map(cardOut), hasMore: rows.length > 24, page, categories: OFFERINGS });
 }
 
 export async function shopDetail(env: Env, uid: string, user: AuthUser | null) {
