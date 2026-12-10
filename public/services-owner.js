@@ -1,4 +1,4 @@
-// Shop Owner dashboard: Robux via Plus (batch multi-row input) and In-Game Gifting (supported games + gifting items).
+// Shop Owner dashboard: Robux via Plus (spreadsheet-style package grid) and In-Game Gifting (supported games + gifting items).
 // Every call goes to an endpoint that already exists in src/roblox-gifting/ (see phase2-routes.ts). The Worker stays the only authority:
 // the checks below mirror its rules so mistakes are caught before sending, but every limit (50 Robux amounts, 30 Free / 250 Premium games) is enforced there.
 import { h, money, toast, empty, form, nodesOnly } from "./core.js";
@@ -46,10 +46,10 @@ const guard = (shop) => { if (shop.status !== "active") throw new Error("This sh
 
 /* ===================================================================== Robux via Plus ===================================================================== */
 
-/** The same rules as POST/PATCH .../services/robux-plus/tiers: label 1-80, whole Robux amount, price in pesos (above zero), stock empty = unlimited, note up to 300. */
+/** The same rules as POST/PATCH .../services/robux-plus/tiers: label 1-80, whole Robux amount, price in pesos (above zero), stock empty = unlimited. Tiers carry no description. */
 function tierBody(r) {
   const label = clean(r.label);
-  if (label.length < 1 || label.length > 80) return { error: "Enter a package label (1–80 characters)." };
+  if (label.length < 1 || label.length > 80) return { error: "Enter a package name (1–80 characters)." };
   const robuxAmount = wholeNumber(r.robux, 1, MAX_ROBUX_AMOUNT);
   if (robuxAmount === null) return { error: "The Robux amount must be a whole number from 1 to 100,000,000." };
   const priceMinor = pesoToMinor(r.price);
@@ -61,137 +61,199 @@ function tierBody(r) {
     stock = wholeNumber(stockText, 0, MAX_STOCK);
     if (stock === null) return { error: "Stock must be a whole number, or empty for unlimited." };
   }
-  const note = clean(r.note);
-  if (note.length > 300) return { error: "The note can be up to 300 characters." };
-  return { body: { label, robuxAmount, priceMinor, stock, note, active: !!r.active } };
+  return { body: { label, robuxAmount, priceMinor, stock } };
 }
+
+const DEFAULT_ROWS = 10, ROW_STEP = 5, DEFAULT_PACKAGE = "Robux via Plus";
+const glyph = kind => h("span", { class: "rvp-glyph " + kind, "aria-hidden": "true" });
+/** A collapsible card; the summary is the card header. */
+const card = (title, { icon, sub, open = true, extra } = {}, ...body) => h("details", { class: "rvp-card", open },
+  h("summary", {}, icon && glyph(icon), h("span", { class: "rvp-title" }, h("h2", {}, title), sub && h("span", { class: "muted small" }, sub)), extra, h("span", { class: "rvp-chev", "aria-hidden": "true" }, "▾")),
+  h("div", { class: "rvp-body" }, body));
 
 export async function robuxPlusPage(shop, dataTable) {
   const base = `/api/shops/${shop.id}/services/robux-plus`, writable = shop.status === "active";
   let data = await request(base);
-  const settingsBox = h("div"), listBox = h("div", { class: "stack" });
 
-  const run = async (fn, ok) => { try { await fn(); if (ok) toast(ok); await refresh(); } catch (e) { toast(e.message, true); } };
+  /* ---- shared package name (saved as every tier's label) ---- */
+  const commonName = () => { const names = new Set(data.tiers.map(t => t.label)); return names.size === 1 ? [...names][0] : DEFAULT_PACKAGE; };
+  let initialName = commonName(), nameTouched = false, busy = false;
+  const nameInput = h("input", { id: "rvp-name", type: "text", maxlength: "80", autocomplete: "off", value: initialName, disabled: !writable, "aria-describedby": "rvp-name-help",
+    oninput: () => { nameTouched = true; } });
+  const nameHelp = h("p", { class: "muted small", id: "rvp-name-help", hidden: true }, "One name for all your packages. If you change it and press Save Changes, your saved amounts are renamed too.");
+  const infoBtn = h("button", { type: "button", class: "rvp-info", "aria-label": "About the package name", "aria-expanded": "false", "aria-controls": "rvp-name-help",
+    onclick: () => { nameHelp.hidden = !nameHelp.hidden; infoBtn.setAttribute("aria-expanded", String(!nameHelp.hidden)); } }, "i");
+  const nameCard = h("div", { class: "rvp-card rvp-body rvp-name" },
+    h("div", { class: "row" }, h("label", { for: "rvp-name" }, "Package Name"), infoBtn), nameInput, nameHelp);
 
-  /* ---- service switch + note ---- */
-  settingsBox.append(h("section", { class: "ws-card stack" }, h("h2", {}, "Service settings"),
-    h("p", { class: "muted small" }, "Customers only see Robux via Plus while the service is on and at least one amount is visible."),
+  /* ---- stock display: reports what the shop page really does. No setting for it exists in the schema, so the switch is locked on. ---- */
+  const stockCard = card("Stock Display", { icon: "cube" },
+    h("div", { class: "rvp-toggle" },
+      h("div", {}, h("b", {}, "Show stock to customers"), h("p", { class: "muted small" }, "Display stock status beside Robux packages.")),
+      h("button", { type: "button", class: "rvp-switch", role: "switch", "aria-checked": "true", "aria-label": "Show stock to customers (always on)", "aria-describedby": "rvp-stock-note", disabled: true }, "ON")),
+    h("p", { class: "rvp-note muted small", id: "rvp-stock-note" }, "Always on for now. Customers see In stock, Low stock or Out of stock, never your exact quantity."));
+
+  /* ---- service switch + customer note ---- */
+  const offNotice = h("div", { class: "notice warn row between", role: "status" });
+  const settingsCard = card("Service settings", { open: !data.enabled },
     form([
       { name: "enabled", label: "Show Robux via Plus on my shop page", type: "checkbox", value: data.enabled },
-      { name: "note", label: "Note for customers (optional)", value: data.note, attrs: { maxlength: "600" }, hint: "Shown above your Robux amounts." }
+      { name: "note", label: "Note for customers (optional)", value: data.note, attrs: { maxlength: "600" }, hint: "Shown above your price list." }
     ], "Save settings", async d => {
       guard(shop);
       const note = clean(d.note);
       if (note.length > 600) throw new Error("The note can be up to 600 characters.");
       await request(base, { method: "PUT", body: { enabled: !!d.enabled, note } });
-      data.enabled = !!d.enabled; data.note = note; toast("Settings saved.");
-    }, { class: "stack" })));
+      data.enabled = !!d.enabled; data.note = note; drawOff(); toast("Settings saved.");
+    }, { class: "stack" }));
+  function drawOff() {
+    offNotice.hidden = !!data.enabled;
+    fill(offNotice, h("span", {}, "Robux via Plus is off, so customers can’t see your packages."),
+      h("button", { type: "button", class: "button sm ghost", onclick: () => { settingsCard.open = true; settingsCard.scrollIntoView({ behavior: "smooth", block: "start" }); } }, "Open settings"));
+  }
 
   /* ---- existing amounts ---- */
+  const run = async (fn, ok) => { try { guard(shop); await fn(); if (ok) toast(ok); await refresh(); } catch (e) { toast(e.message, true); } };
   const editForm = t => form([
-    { name: "label", label: "Package label", required: true, value: t.label, attrs: { maxlength: "80" } },
+    { name: "label", label: "Package name", required: true, value: t.label, attrs: { maxlength: "80" } },
     { name: "robux", label: "Robux amount", type: "number", required: true, value: t.robuxAmount, attrs: { min: "1", step: "1", inputmode: "numeric" } },
     { name: "price", label: "Price (₱)", type: "number", required: true, value: (t.priceMinor / 100).toFixed(2), attrs: { min: "0.01", step: "0.01", inputmode: "decimal" } },
     { name: "stock", label: "Stock", type: "number", value: t.stock ?? "", hint: "Leave empty for unlimited", attrs: { min: "0", step: "1", inputmode: "numeric" } },
-    { name: "note", label: "Note (optional)", value: t.note, attrs: { maxlength: "300" } },
     { name: "active", label: "Visible in shop", type: "checkbox", value: t.active }
   ], "Save changes", async d => {
     guard(shop);
-    const v = tierBody({ label: d.label, robux: d.robux, price: d.price, stock: d.stock, note: d.note, active: d.active });
+    const v = tierBody(d);
     if (v.error) throw new Error(v.error);
-    await request(`${base}/tiers/${t.id}`, { method: "PATCH", body: v.body });
+    await request(`${base}/tiers/${t.id}`, { method: "PATCH", body: { ...v.body, note: "", active: !!d.active } });
     toast("Saved."); await refresh();
   }, { class: "stack" });
 
+  const listBox = h("div", { class: "stack" }), usedText = h("span", { class: "muted small" });
+  const listCard = card("Your Robux amounts", { extra: usedText }, listBox);
   function drawList() {
     const rows = data.tiers.map(t => ({
       cells: [
-        h("div", {}, h("b", {}, t.label), t.note && h("div", { class: "muted small clamp" }, t.note)),
-        rbx(t.robuxAmount), money(t.priceMinor), t.stock === null ? "Unlimited" : String(t.stock),
+        h("b", {}, t.label), rbx(t.robuxAmount), money(t.priceMinor), t.stock === null ? "Unlimited" : String(t.stock),
         h("span", { class: "row" }, t.active ? badge("Visible", "ok") : badge("Hidden"), t.stock === 0 && badge("Out of stock", "bad"))
       ],
       actions: [
         h("button", { class: "button sm ghost", type: "button", disabled: !writable, onclick: () => run(() => request(`${base}/tiers/${t.id}`, { method: "PATCH", body: { active: !t.active } }), t.active ? "Hidden from your shop." : "Now visible.") }, t.active ? "Hide" : "Show"),
-        h("button", { class: "button sm danger", type: "button", disabled: !writable, onclick: () => { if (!confirm(`Delete “${t.label}”?`)) return; run(() => request(`${base}/tiers/${t.id}`, { method: "DELETE" }), "Deleted."); } }, "Delete")
+        h("button", { class: "button sm danger", type: "button", disabled: !writable, onclick: () => { if (!confirm(`Delete ${rbx(t.robuxAmount)} Robux (${money(t.priceMinor)})?`)) return; run(() => request(`${base}/tiers/${t.id}`, { method: "DELETE" }), "Deleted."); } }, "Delete")
       ],
       detail: () => editForm(t), detailLabel: "Edit"
     }));
-    fill(listBox, h("div", { class: "row between" }, h("h2", {}, "Your Robux amounts"), h("span", { class: "muted small" }, `${data.tiers.length} of ${data.maxTiers} used`)),
-      dataTable(["Package", "Robux", "Price", "Stock", "Status"], rows, "No Robux amounts yet. Add some above."));
+    usedText.textContent = `${data.tiers.length} of ${data.maxTiers} used`;
+    fill(listBox, dataTable(["Package", "Robux", "Price", "Stock", "Status"], rows, "No Robux amounts yet. Fill in the table above."));
   }
 
-  /* ---- batch editor: a table of rows; every row becomes one ordinary tier through POST .../tiers ---- */
-  const rows = []; let nextKey = 1, busy = false;
-  const blank = () => ({ key: nextKey++, label: "", robux: "", price: "", stock: "", note: "", active: true, error: "" });
-  rows.push(blank());
-  const wrap = h("section", { class: "ws-card stack", "aria-labelledby": "batch-h" });
-  const msg = h("p", { class: "form-msg", role: "status", "aria-live": "polite" });
+  /* ---- package grid: every filled row becomes one ordinary tier through POST .../tiers ---- */
+  const rows = []; let nextKey = 1;
+  const blank = () => ({ key: nextKey++, robux: "", price: "", stock: "", error: "" });
+  const isBlank = r => !String(r.robux).trim() && !String(r.price).trim() && !String(r.stock).trim();
   const remaining = () => Math.max(0, data.maxTiers - data.tiers.length);
-  const maxRows = () => Math.max(1, remaining());
-  const isBlank = r => !clean(r.label) && !String(r.robux).trim() && !String(r.price).trim() && !String(r.stock).trim() && !clean(r.note);
+  /** Ten rows by default, never more empty rows than the shop can still save, and never drops something typed. */
+  function fitRows() {
+    let last = -1;
+    rows.forEach((r, i) => { if (!isBlank(r) || r.error) last = i; });
+    const length = Math.max(Math.min(Math.max(rows.length, DEFAULT_ROWS), remaining()), last + 1);
+    if (rows.length > length) rows.length = length;
+    while (rows.length < length) rows.push(blank());
+  }
+
+  const gridBox = h("div", { class: "rvp-gridbox" });
+  const gridCard = card("Robux Packages", { icon: "grid", sub: "Set the amount of Robux and its price. You’ll get 10 rows by default." }, gridBox);
+  const msg = h("p", { class: "form-msg", role: "status", "aria-live": "polite" });
   const say = (text, bad) => { msg.className = "form-msg" + (bad ? " err" : text ? " good" : ""); msg.textContent = text; };
+  const resetBtn = h("button", { type: "button", class: "button ghost lg", onclick: reset }, "↻ Reset");
+  const saveBtn = h("button", { type: "button", class: "button lg", onclick: save }, "Save Changes");
 
   function rowEl(r, i) {
-    const field = (name, text, attrs = {}, type = "text") => {
-      const id = `br${r.key}_${name}`;
-      return h("label", { class: "field", for: id }, text, h("input", { id, type, value: r[name], ...attrs, oninput: e => { r[name] = e.target.value; } }));
-    };
-    return h("li", { class: "brow" + (r.error ? " bad" : "") },
-      h("div", { class: "row between" }, h("b", {}, `Row ${i + 1}`),
-        h("button", { class: "button sm ghost", type: "button", "aria-label": `Remove row ${i + 1}`, disabled: rows.length <= 1 || busy, onclick: () => { rows.splice(i, 1); say(""); draw(); } }, "Remove")),
-      h("div", { class: "brow-fields" },
-        field("label", "Package label", { maxlength: "80", placeholder: "e.g. 1,000 Robux", autocomplete: "off" }),
-        field("robux", "Robux amount", { min: "1", step: "1", inputmode: "numeric", placeholder: "1000" }, "number"),
-        field("price", "Price (₱)", { min: "0.01", step: "0.01", inputmode: "decimal", placeholder: "0.00" }, "number"),
-        field("stock", "Stock", { min: "0", step: "1", inputmode: "numeric", placeholder: "Unlimited" }, "number"),
-        h("div", { class: "brow-wide" }, field("note", "Note (optional)", { maxlength: "300", autocomplete: "off" })),
-        h("label", { class: "check" }, h("input", { type: "checkbox", checked: r.active, onchange: e => { r.active = e.target.checked; } }), "Visible")),
+    const input = (name, label, placeholder, inputmode) => h("input", { type: "text", id: `rvp${r.key}_${name}`, value: r[name], placeholder, inputmode, autocomplete: "off",
+      "aria-label": `${label}, row ${i + 1}`, "aria-invalid": r.error ? "true" : null, disabled: busy || !writable, oninput: e => { r[name] = e.target.value; } });
+    return h("li", { class: "rvp-row" + (r.error ? " bad" : "") },
+      h("span", { class: "rvp-num", "aria-hidden": "true" }, i + 1),
+      input("robux", "Robux amount", "Amount", "numeric"),
+      input("price", "Price in pesos", "Price", "decimal"),
+      input("stock", "Stock, empty means unlimited", "∞", "numeric"),
       r.error && h("p", { class: "form-msg err", role: "alert" }, r.error));
   }
 
   function draw() {
     const full = remaining() === 0;
-    fill(wrap, 
-      h("h2", { id: "batch-h" }, "Add several Robux amounts at once"),
-      h("p", { class: "muted small" }, `Fill in one row per amount. Each row becomes its own Robux amount, exactly like adding them one at a time. Leave Stock empty for unlimited. You can add ${remaining()} more (up to ${data.maxTiers}).`),
+    fill(gridBox,
       full && h("div", { class: "notice warn", role: "status" }, `You have reached the limit of ${data.maxTiers} Robux amounts. Delete one to add another.`),
-      h("ol", { class: "brows" }, rows.map(rowEl)),
-      h("div", { class: "row" },
-        h("button", { class: "button ghost", type: "button", disabled: busy || !writable || rows.length >= maxRows(), onclick: () => { const r = blank(); rows.push(r); say(""); draw(); wrap.querySelector(`#br${r.key}_label`)?.focus(); } }, "+ Add row"),
-        h("button", { class: "button", type: "button", disabled: busy || !writable || full, onclick: submit }, busy ? "Adding…" : "Add amounts")),
-      msg);
+      rows.length > 0 && h("div", { class: "rvp-grid" },
+        h("div", { class: "rvp-row rvp-head", "aria-hidden": "true" }, h("span", {}, "#"), h("span", {}, "Robux Amount (Robux)"), h("span", {}, "Price (₱)"), h("span", {}, "Stock")),
+        h("ol", {}, rows.map(rowEl))),
+      h("div", { class: "row between" },
+        h("span", { class: "muted small" }, `${rows.length} row${rows.length === 1 ? "" : "s"} · Empty stock means unlimited · ${remaining()} of ${data.maxTiers} slots free`),
+        h("button", { type: "button", class: "button ghost rvp-add", disabled: busy || !writable || rows.length >= remaining(),
+          onclick: () => {
+            const first = rows.length, n = Math.min(ROW_STEP, remaining() - rows.length);
+            for (let k = 0; k < n; k++) rows.push(blank());
+            say(""); draw(); gridBox.querySelector(`#rvp${rows[first]?.key}_robux`)?.focus();
+          } }, "+ Add more rows")));
+    nameInput.disabled = busy || !writable;
+    resetBtn.disabled = busy || !writable;
+    saveBtn.disabled = busy || !writable;
+    saveBtn.textContent = busy ? "Saving…" : "Save Changes";
   }
 
-  async function refreshList() { try { data = await request(base); } catch (e) { toast(e.message, true); } drawList(); }
+  function reset() {
+    if ((rows.some(r => !isBlank(r)) || nameTouched) && !confirm("Clear everything you typed here? Saved amounts are not affected.")) return;
+    rows.length = 0; fitRows();
+    nameTouched = false; nameInput.value = initialName = commonName();
+    say(""); draw();
+  }
 
-  async function submit() {
+  async function save() {
     if (busy) return;
     try { guard(shop); } catch (e) { return say(e.message, true); }
+    const name = clean(nameInput.value);
+    if (name.length < 1 || name.length > 80) { say("Enter a package name (1–80 characters).", true); return nameInput.focus(); }
     const work = rows.filter(r => !isBlank(r));
-    if (!work.length) return say("Fill in at least one row.", true);
-    if (work.length > remaining()) return say(`You can add ${remaining()} more Robux amount${remaining() === 1 ? "" : "s"} (limit ${data.maxTiers}). Remove ${work.length - remaining()} row${work.length - remaining() === 1 ? "" : "s"} and try again.`, true);
+    const renames = nameTouched ? data.tiers.filter(t => t.label !== name) : [];
+    if (!work.length && !renames.length) return say("Enter a Robux amount and a price in at least one row.", true);
     const ready = [];
-    for (const r of work) { const v = tierBody(r); r.error = v.error || ""; if (v.body) ready.push([r, v.body]); }
-    busy = true; draw();
-    let added = 0;
+    for (const r of rows) {
+      r.error = "";
+      if (isBlank(r)) continue;
+      const v = tierBody({ ...r, label: name });
+      if (v.body) ready.push([r, v.body]); else r.error = v.error;
+    }
+    busy = true; gridCard.open = true; draw();
+    let added = 0, renamed = 0, renameError = "";
     for (const [r, body] of ready) {
-      say(`Adding ${added + 1} of ${ready.length}…`);
-      try { await request(`${base}/tiers`, { method: "POST", body }); added++; rows.splice(rows.indexOf(r), 1); r.error = ""; }
+      say(`Saving ${added + 1} of ${ready.length}…`);
+      try { await request(`${base}/tiers`, { method: "POST", body }); added++; Object.assign(r, { robux: "", price: "", stock: "" }); }
       catch (e) { r.error = e.message; }
     }
+    for (const t of renames) {
+      say(`Renaming ${renamed + 1} of ${renames.length}…`);
+      try { await request(`${base}/tiers/${t.id}`, { method: "PATCH", body: { label: name, note: "" } }); renamed++; }
+      catch (e) { renameError = e.message; break; }
+    }
     busy = false;
-    const left = rows.filter(r => !isBlank(r) || r.error);
-    rows.length = 0; rows.push(...left); if (!rows.length) rows.push(blank());
-    await refreshList(); draw();
+    await refresh();
     const failed = rows.filter(r => r.error).length;
-    if (added) toast(`${added} Robux amount${added === 1 ? "" : "s"} added.`);
-    say(`${added} added.${failed ? ` ${failed} row${failed === 1 ? "" : "s"} still need${failed === 1 ? "s" : ""} fixing; see the messages below. Your other entries were kept.` : ""}`, failed > 0);
+    const done = [added && `${added} amount${added === 1 ? "" : "s"} added`, renamed && `${renamed} renamed`].filter(Boolean).join(", ");
+    if (done) toast(done + ".");
+    say([done ? done + "." : "Nothing was saved.",
+      failed && `${failed} row${failed === 1 ? " needs" : "s need"} fixing. Your entries were kept.`,
+      renameError && `Renaming stopped: ${renameError} Press Save Changes to try again.`].filter(Boolean).join(" "), !!(failed || renameError));
   }
 
-  async function refresh() { data = await request(base); drawList(); draw(); }
+  async function refresh() {
+    try { data = await request(base); } catch (e) { toast(e.message, true); }
+    initialName = commonName();
+    if (data.tiers.every(t => t.label === clean(nameInput.value))) nameTouched = false;
+    if (!nameTouched) nameInput.value = initialName;
+    fitRows(); drawList(); draw();
+  }
 
-  drawList(); draw();
-  return h("div", { class: "stack" }, settingsBox, wrap, listBox);
+  fitRows(); drawOff(); drawList(); draw();
+  return h("div", { class: "rvp" }, offNotice, nameCard, stockCard, gridCard,
+    h("div", { class: "rvp-actions" }, resetBtn, saveBtn), msg, listCard, settingsCard);
 }
 
 /* ===================================================================== In-Game Gifting ===================================================================== */

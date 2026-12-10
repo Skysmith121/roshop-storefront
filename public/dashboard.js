@@ -15,7 +15,7 @@ const SHOP_INFO = {
   orders: ["Orders", "Review payments, confirm orders and keep customers moving."],
   customers: ["Customers", "People who have ordered from this shop."],
   products: ["Products", "The listings customers can add to their cart."],
-  robuxplus: ["Robux via Plus", "The Robux amounts customers can order, with price and stock."],
+  robuxplus: ["Robux via Plus", "Configure your Robux packages."],
   gifting: ["In-Game Gifting", "Your supported games and the items and gamepasses you gift in them."],
   discounts: ["Discounts", "Automatic offers shown on your shop page."],
   promos: ["Promo Codes", "Codes customers type at checkout."],

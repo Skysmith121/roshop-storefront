@@ -80,25 +80,46 @@ export async function loadShopServices({ uid, shopName, acceptingOrders, isOwner
   const changed = () => { persist(); syncAll(); syncPanels(); for (const p of panels) { if (p.el.isConnected) p.draw(); else panels.delete(p); } onChange?.(); };
 
   /* ---- Robux via Plus ---- */
-  const tierBtns = {};
-  const stockBadge = t => !t.inStock ? h("span", { class: "badge bad" }, "Out of stock") : t.lowStock ? h("span", { class: "badge warn" }, "Low stock") : h("span", { class: "badge ok" }, "In stock");
+  // One unified price list. A service order holds exactly one tier (checkout-input.ts), so a line is 0 or 1 and choosing another line moves the choice.
+  const tierCtl = {};      // tier id -> { li, q, minus, plus }
+  const stockText = t => !t.inStock ? h("span", { class: "svc-stock bad" }, "Out of stock") : t.lowStock ? h("span", { class: "svc-stock warn" }, "Low stock") : h("span", { class: "svc-stock ok" }, "In stock");
+  const syncTier = id => {
+    const c = tierCtl[id]; if (!c) return;
+    const on = sel.tierId === id;
+    c.q.textContent = on ? 1 : 0;
+    c.li.classList.toggle("on", on);
+    c.minus.setAttribute("aria-disabled", String(!on));
+    c.plus.setAttribute("aria-disabled", String(on || !canOrder() || !tierOf(id)?.inStock));
+  };
+  function bumpTier(id, d) {
+    if (d < 0) { if (sel.tierId !== id) return; sel.tierId = null; }
+    else {
+      if (!canOrder() || !tierOf(id)?.inStock) return;
+      if (sel.tierId === id) { toast("One Robux package per order. Place this one first to order more."); return; }
+      sel.tierId = id;
+    }
+    changed();
+  }
   function tierEl(t) {
-    const on = sel.tierId === t.id, ok = t.inStock && canOrder();
-    const btn = h("button", { type: "button", class: "button sm" + (on ? "" : " ghost"), "aria-pressed": String(on), "aria-disabled": String(!ok && !on),
-      "aria-label": (on ? "Remove " : "Choose ") + t.label + " (" + rbx(t.robuxAmount) + " Robux)",
-      onclick: () => { if (btn.getAttribute("aria-disabled") === "true") return; sel.tierId = sel.tierId === t.id ? null : t.id; changed(); } }, on ? "Selected ✓" : "Choose");
-    tierBtns[t.id] = btn;
-    return h("li", { class: "svc-tier" + (on ? " on" : "") },
-      h("div", { class: "svc-tier-main" }, h("b", {}, t.label), h("span", { class: "svc-robux" }, `R$ ${rbx(t.robuxAmount)}`), t.note && h("span", { class: "muted small" }, t.note)),
-      h("div", { class: "svc-tier-side" }, h("span", { class: "price" }, money(t.priceMinor)), stockBadge(t), btn));
+    const what = rbx(t.robuxAmount) + " Robux";
+    const q = h("span", { "aria-live": "polite" }, 0);
+    const minus = h("button", { type: "button", "aria-label": "Remove " + what, onclick: () => bumpTier(t.id, -1) }, "−");
+    const plus = h("button", { type: "button", "aria-label": "Add " + what, onclick: () => bumpTier(t.id, 1) }, "+");
+    const li = h("li", { class: "svc-line" },
+      h("p", {}, h("span", { class: "svc-robux" }, `${rbx(t.robuxAmount)} ROBUX`), " — ", h("b", {}, money(t.priceMinor)), " — ", stockText(t)),
+      h("div", { class: "qty", role: "group", "aria-label": "Quantity of " + what }, minus, q, plus));
+    tierCtl[t.id] = { li, q, minus, plus };
+    return li;
   }
   function robuxSection() {
-    for (const k of Object.keys(tierBtns)) delete tierBtns[k];
+    for (const k of Object.keys(tierCtl)) delete tierCtl[k];
+    const names = new Set(robux.tiers.map(t => t.label));
     return h("section", { class: "svc-block", "aria-labelledby": "svc-rbx-h" },
-      h("div", { class: "svc-head" }, h("h2", { id: "svc-rbx-h" }, "Robux via Plus"), offeringBadge("Robux via Plus")),
       robux.note && h("p", { class: "muted" }, robux.note),
-      h("p", { class: "muted small" }, "Choose one amount per order."),
-      h("ul", { class: "svc-tiers" }, robux.tiers.map(tierEl)));
+      h("div", { class: "svc-pricelist" },
+        h("div", { class: "svc-head" }, h("h2", { id: "svc-rbx-h" }, names.size === 1 ? [...names][0] : "Robux via Plus"), offeringBadge("Robux via Plus")),
+        h("ul", {}, robux.tiers.map(tierEl)),
+        h("p", { class: "muted small" }, "One package per order.")));
   }
 
   /* ---- In-Game Gifting: one collapsible section per game ---- */
@@ -120,7 +141,7 @@ export async function loadShopServices({ uid, shopName, acceptingOrders, isOwner
   };
   const syncAll = () => {
     for (const id of Object.keys(ctl)) syncCtl(id);
-    for (const [id, b] of Object.entries(tierBtns)) { const t = tierOf(id), on = sel.tierId === id; b.setAttribute("aria-pressed", String(on)); b.textContent = on ? "Selected ✓" : "Choose"; b.classList.toggle("ghost", !on); b.setAttribute("aria-disabled", String(!on && !(t?.inStock && canOrder()))); b.closest(".svc-tier")?.classList.toggle("on", on); }
+    for (const id of Object.keys(tierCtl)) syncTier(id);
     syncHeads();
   };
   function bump(it, exp, d) {
