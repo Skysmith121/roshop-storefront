@@ -11,6 +11,7 @@ import { STEPS, CATS as ASSIST_CATS, validateAnswer } from "./assistant/applicat
 import { setChildren } from "./dom-safe.js";
 import { readSnapshot, writeSnapshot } from "./marketplace-cache.js";
 import { legalPage } from "./legal.js";
+import { robloxUsernamePanel } from "./roblox-username.js";
 
 const app = document.querySelector("#app");
 // Single source of truth for offerings: the same list the application assistant uses (Robux via Plus, In-Game Gifting).
@@ -399,6 +400,7 @@ async function accountPage() {
       ["pending_approval", "under_review", "requires_changes"].includes(a.status) && h("button", { class: "button sm danger", onclick: async () => { if (!confirm("Withdraw this application?")) return; try { await api(`/api/applications/${a.tracking_ref}/withdraw`, { method: "POST", body: {} }); toast("Application withdrawn."); state.render(); } catch (e) { toast(e.message, true); } } }, "Withdraw")));
   show(h("div", { class: "section stack" }, h("h1", {}, "Your account"),
     h("div", { class: "panel" }, h("div", { class: "row between" }, h("b", {}, state.me.username), h("span", { class: "badge" }, label(state.me.role))), h("div", { class: "muted small" }, "Public profile ID: ", h("a", { href: "/profile/" + state.me.uid }, state.me.uid))),
+    robloxUsernamePanel(),
     shops.shops.length ? h("section", { class: "stack" }, h("h2", {}, "Your shops"), shops.shops.map(s => h("div", { class: "item row between" }, h("span", {}, s.name, " ", statusBadge(s.status)), h("a", { class: "button sm", href: `/dashboard/${s.id}` }, "Open dashboard")))) : null,
     h("section", { class: "stack" }, h("h2", {}, "Shop applications"), apps.applications.length ? apps.applications.map(appItem) : empty("You have not applied for a shop yet."), h("a", { class: "button ghost", href: "/apply" }, "Start a new application")),
     h("button", { class: "button ghost", onclick: async () => { await api("/api/auth/logout", { method: "POST", body: {} }); state.me = null; state.staff = null; go("/"); } }, "Log out")));

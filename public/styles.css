@@ -726,3 +726,17 @@ html.qr-lock,html.qr-lock body{overflow:hidden}
 .price{margin:0;font-size:var(--fs-h3);font-weight:750;color:var(--strong)}
 .proof-img{display:block;max-width:min(100%,24rem);height:auto;border:1px solid var(--line);border-radius:var(--r-sm);background:#fff}
 .timeline{list-style:none;margin:0;padding:0;display:grid;gap:.4rem}
+
+/* Account settings: private Roblox username */
+.rbx-card{gap:1rem}
+.rbx-head{display:flex;flex-wrap:wrap;gap:.8rem;align-items:flex-start}
+.rbx-head>div{flex:1 1 14rem;min-width:0}
+.rbx-head b{color:var(--strong);font-size:var(--fs-h3)}
+.rbx-head p{margin:.25rem 0 0}
+.rbx-icon{flex:none;display:grid;place-items:center;width:2.75rem;height:2.75rem;border-radius:var(--r-sm);background:var(--surface-2);border:1px solid var(--line-soft);font-size:1.35rem}
+.rbx-current{display:flex;flex-wrap:wrap;gap:.45rem .75rem;align-items:center;padding:.8rem .95rem;border:1px solid var(--line-soft);border-radius:var(--r);background:var(--bg-raise)}
+.rbx-name{font-weight:700;color:var(--strong);overflow-wrap:anywhere}
+.rbx-form{display:grid;gap:.75rem;margin:0}
+.rbx-form .button[type=submit]{justify-self:start}
+.rbx-actions{display:flex;flex-wrap:wrap;gap:.6rem;align-items:center;padding-top:.25rem;border-top:1px solid var(--line-soft)}
+@media(max-width:39.99rem){.rbx-form .button[type=submit]{justify-self:stretch}}
