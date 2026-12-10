@@ -1,6 +1,7 @@
 import type { AuthUser, Env } from "../types";
 import { json, error, id, audit, readJson } from "../security";
 import { ownedShop, shopNotFound } from "./shop-owner-gate";
+import { readShowStock, writeShowStock } from "./robux-plus-stock-display";
 import { MAX_PRICE_MINOR, MAX_ROBUX_AMOUNT, MAX_SORT_ORDER, anyInvalid, boolField, buildPatch, intField, looksLikeId, noteField, stockField, textField } from "./service-input";
 
 /**
@@ -32,21 +33,24 @@ const tierById = async (env: Env, shopId: string, tierId: string) => {
 export async function ownerGetRobuxPlus(env: Env, user: AuthUser, shopId: string): Promise<Response> {
   if (!await ownedShop(env, user, shopId, false)) return shopNotFound();
   const rows = await env.DB.prepare(`SELECT ${COLS} FROM shop_robux_plus_tiers WHERE shop_id=? ORDER BY sort_order,created_at,id`).bind(shopId).all<any>();
-  return json({ ...await settingsRow(env, shopId), maxTiers: MAX_ROBUX_TIERS, tiers: rows.results.map(tier) });
+  return json({ ...await settingsRow(env, shopId), showStock: await readShowStock(env, shopId), maxTiers: MAX_ROBUX_TIERS, tiers: rows.results.map(tier) });
 }
 
-/** PUT /api/shops/:shopId/services/robux-plus   body: any of { enabled, note } */
+/** PUT /api/shops/:shopId/services/robux-plus   body: any of { enabled, note, showStock } */
 export async function ownerSetRobuxPlusSettings(request: Request, env: Env, user: AuthUser, shopId: string): Promise<Response> {
   if (!await ownedShop(env, user, shopId, true)) return shopNotFound();
   const b = await readJson(request);
-  const enabled = boolField(b, "enabled"), note = noteField(b, "note", 600);
-  if (!b || anyInvalid(enabled, note) || (enabled === undefined && note === undefined)) return error("Check the service settings.");
+  const enabled = boolField(b, "enabled"), note = noteField(b, "note", 600), showStock = boolField(b, "showStock");
+  if (!b || anyInvalid(enabled, note, showStock) || (enabled === undefined && note === undefined && showStock === undefined)) return error("Check the service settings.");
   const cur = await settingsRow(env, shopId);
   const next = { enabled: enabled ?? cur.enabled, note: note ?? cur.note };
-  await env.DB.prepare(`INSERT INTO shop_robux_plus_settings(shop_id,enabled,note) VALUES(?,?,?)
-    ON CONFLICT(shop_id) DO UPDATE SET enabled=excluded.enabled,note=excluded.note,updated_at=datetime('now')`).bind(shopId, next.enabled ? 1 : 0, next.note).run();
-  await audit(env, user.id, "service.robux_plus_settings", "shop", shopId, "success", { enabled: next.enabled });
-  return json({ ok: true, ...next });
+  if (enabled !== undefined || note !== undefined) {
+    await env.DB.prepare(`INSERT INTO shop_robux_plus_settings(shop_id,enabled,note) VALUES(?,?,?)
+      ON CONFLICT(shop_id) DO UPDATE SET enabled=excluded.enabled,note=excluded.note,updated_at=datetime('now')`).bind(shopId, next.enabled ? 1 : 0, next.note).run();
+  }
+  if (typeof showStock === "boolean") await writeShowStock(env, user.id, shopId, showStock);
+  await audit(env, user.id, "service.robux_plus_settings", "shop", shopId, "success", { enabled: next.enabled, ...(showStock === undefined ? {} : { showStock }) });
+  return json({ ok: true, ...next, showStock: showStock ?? await readShowStock(env, shopId) });
 }
 
 /** POST /api/shops/:shopId/services/robux-plus/tiers   body { label, robuxAmount, priceMinor, stock?, note?, active? } */
