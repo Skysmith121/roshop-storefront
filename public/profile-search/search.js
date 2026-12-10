@@ -4,7 +4,7 @@ const NS = "http://www.w3.org/2000/svg";
 const glass = document.createElementNS(NS, "svg");
 for (const [k, v] of Object.entries({ viewBox: "0 0 24 24", fill: "none", stroke: "currentColor", "stroke-width": "2", "stroke-linecap": "round", "aria-hidden": "true", class: "ps-icon" })) glass.setAttribute(k, v);
 const path = document.createElementNS(NS, "path");
-path.setAttribute("d", "M10.5 17a6.5 6.500 0 1 0 0-13 6.5 6.500 0 0 0 0 13zM15.5 15.500 20 20");
+path.setAttribute("d", "M10.5 17a6.5 6.5 0 1 0 0-13 6.5 6.5 0 0 0 0 13zM15.5 15.5 20 20");
 glass.append(path);
 
 const input = h("input", { type: "search", maxlength: "40", autocomplete: "off", placeholder: "Search public profiles", "aria-label": "Search public profiles" });
@@ -21,8 +21,8 @@ async function run(q, mine) {
     const { results } = await api("/api/profile-search?q=" + encodeURIComponent(q));
     if (mine !== token) return;
     status.textContent = results.length ? "" : "No public profiles found.";
-    list.replaceChildren(...results.map(r => h("li", {}, h("a", { href: `/profile/${r.uid}`, onclick: () => dialog.close() },
-      h("span", { class: "ps-name" }, r.name), h("span", { class: "badge" }, r.type)))));
+    list.replaceChildren(...results.map(r => h("li", {}, h("a", { href: "/profile/" + encodeURIComponent(r.uid), onclick: () => dialog.close() },
+      h("span", { class: "ps-name" }, r.name), r.type === "Official" ? h("span", { class: "badge official" }, "Official") : h("span", { class: "badge" }, r.type)))));
   } catch (e) { if (mine === token) status.textContent = e.message; }
 }
 input.addEventListener("input", () => {
@@ -37,5 +37,7 @@ close.onclick = () => dialog.close();
 dialog.addEventListener("click", e => { if (e.target === dialog) dialog.close(); });
 window.addEventListener("popstate", () => dialog.close());
 
-document.querySelector("#a11y").before(open);
+// Sits directly beside the "Aa" display-settings (theme) button; falls back to the start of the header actions if that slot ever moves.
+const slot = document.querySelector("#a11y");
+if (slot) slot.before(open); else document.querySelector(".top-actions")?.prepend(open);
 document.body.append(dialog);
