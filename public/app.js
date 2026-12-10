@@ -14,6 +14,7 @@ import { setChildren } from "./dom-safe.js";
 import { readSnapshot, writeSnapshot } from "./marketplace-cache.js";
 import { legalPage } from "./legal.js";
 import { robloxUsernamePanel } from "./roblox-username.js";
+import { loadShopServices } from "./services-shop.js";
 
 const app = document.querySelector("#app");
 // Single source of truth for offerings: the same list the application assistant uses (Robux via Plus, In-Game Gifting).
@@ -323,13 +324,17 @@ async function shopPage(uid) {
   try { r = await api("/api/marketplace/shops/" + uid); } catch (e) { if (e.status === 404) return shopUnavailable(); throw e; }
   const s = r.shop;
   document.title = `${s.name} — RoShop StoreFront`;
+  // Robux via Plus and In-Game Gifting live beside the products: they keep their own selection and add to the same sticky bar (see services-shop.js).
+  let svc = { node: null, hasAny: false, count: () => 0, subtotalMinor: () => 0, isEstimate: () => false, hasSelection: () => false, mountPanels: () => {} };
+  try { svc = await loadShopServices({ uid, shopName: s.name, acceptingOrders: s.acceptingOrders, isOwner: !!r.isOwner, onChange: () => drawCart() }); } catch { /* the product shop still works without the services */ }
+  let reviewing = false, prodBox = null, prodSig = "";   // after "Review order" the checkout area stays live while the cart changes
   const byId = Object.fromEntries(r.products.map(p => [p.id, p]));
   const getItems = () => { const e = cart.get()[uid]; if (!e) return {}; for (const id of Object.keys(e.items)) if (!byId[id]) delete e.items[id]; return e.items; };
   let items = getItems();
   const persist = () => { const c = cart.get(); if (Object.keys(items).length) c[uid] = { shopId: r.shopId, name: s.name, items }; else delete c[uid]; cart.set(c); };
   const cartBar = h("div", { class: "cart", hidden: true }), checkout = h("div", { class: "stack" });
   dockObserver?.observe(cartBar);
-  const subtotal = () => Object.entries(items).reduce((a, [id, q]) => a + byId[id].priceMinor * q, 0), count = () => Object.values(items).reduce((a, q) => a + q, 0);
+  const subtotal = () => Object.entries(items).reduce((a, [id, q]) => a + byId[id].priceMinor * q, 0) + svc.subtotalMinor(), count = () => Object.values(items).reduce((a, q) => a + q, 0) + svc.count();
   const MAX_QTY = 100;   // same ceiling bump() has always applied; the Worker still re-validates price, stock and limits at checkout
   const ctl = {};        // product id -> { q, minus, plus } for the view on screen; rebuilt every time the list is drawn
   const syncCtl = id => {
@@ -341,15 +346,35 @@ async function shopPage(uid) {
   };
   function drawCart() {
     cartBar.hidden = !count();
-    cartBar.replaceChildren(h("div", {}, h("b", {}, `${count()} item${count() === 1 ? "" : "s"}`), " · ", money(subtotal())), h("button", { class: "button", onclick: review }, "Review order"));
+    cartBar.replaceChildren(h("div", {}, h("b", {}, `${count()} item${count() === 1 ? "" : "s"}`), " · ", money(subtotal()), svc.isEstimate() ? " (estimate)" : ""), h("button", { class: "button", onclick: review }, "Review order"));
     for (const id of Object.keys(ctl)) syncCtl(id);
     syncDock();
+    syncProducts();
   }
   const bump = (id, d) => { const n = Math.max(0, Math.min(MAX_QTY, (items[id] || 0) + d)); n ? items[id] = n : delete items[id]; persist(); drawCart(); };
   function review() {
     if (!state.me) { checkout.replaceChildren(h("div", { class: "notice" }, "Log in to place your order. ", h("a", { href: "/login?next=" + encodeURIComponent(location.pathname) }, "Log in"), " or ", h("a", { href: "/register" }, "create an account"), ".")); checkout.scrollIntoView(); return; }
-    mountCheckout(checkout, [buildGroup(r, items)], st => { if (st.every(x => x.result)) { items = {}; drawCart(); } });
+    if (!svc.hasAny) { reviewing = false; mountCheckout(checkout, [buildGroup(r, items)], afterProducts); }   // no services on this shop: exactly as before
+    else {
+      // Products keep their own checkout; Robux via Plus / In-Game Gifting are separate orders, each with its own panel. All of them follow the cart from here on.
+      reviewing = true; prodBox = null; prodSig = "";
+      const svcBox = h("div", { class: "stack" });
+      checkout.replaceChildren(svcBox);
+      svc.mountPanels(svcBox);
+      syncProducts();
+    }
     checkout.scrollIntoView({ behavior: "smooth" });
+  }
+  const afterProducts = st => { if (st.every(x => x.result)) { items = {}; prodBox = null; prodSig = ""; drawCart(); } };   // the placed-order box stays on screen
+  // Rebuilds the product checkout when the cart contents change, so it never shows or places an out-of-date list.
+  function syncProducts() {
+    if (!reviewing) return;
+    if (!Object.keys(items).length) { if (prodBox) { prodBox.remove(); prodBox = null; prodSig = ""; } return; }
+    const sig = JSON.stringify(Object.entries(items).sort());
+    if (prodBox && sig === prodSig) return;
+    if (!prodBox) { prodBox = h("div", {}); checkout.prepend(prodBox); }
+    prodSig = sig;
+    mountCheckout(prodBox, [buildGroup(r, items)], afterProducts);
   }
   const canOrder = p => p.inStock && r.shop.acceptingOrders;
   // One quantity control for both views, so the cart, the sticky bar and the limits behave identically in Cards and Table.
@@ -392,7 +417,8 @@ async function shopPage(uid) {
     loy.enabled && loy.tiers.length ? h("section", { class: "section" }, h("h2", {}, "Loyalty rewards"), h("p", { class: "muted small" }, loy.mode === "orders" ? "Tiers are earned by completed orders." : loy.mode === "spending" ? "Tiers are earned by total spending on completed orders." : "Tiers need both enough completed orders and enough spending."),
       loy.mine && h("div", { class: "notice good" }, loy.mine.tier ? `Your tier: ${loy.mine.tier.name}${loy.mine.tier.benefitPercent ? ` (${loy.mine.tier.benefitPercent}% off)` : ""}` : "You have no tier yet.", loy.mine.next ? ` · Next: ${loy.mine.next.name}` : ""),
       h("div", { class: "stack" }, loy.tiers.map(t => { const d = h("span", { class: "dot", "aria-hidden": "true" }, ICON[t.icon] || "⭐"); d.style.background = t.color; return h("div", { class: "tier" }, d, h("div", {}, h("b", {}, t.name), h("div", { class: "muted small" }, [loy.mode !== "spending" ? `${t.thresholdOrders} orders` : null, loy.mode !== "orders" ? money(t.thresholdSpendMinor) + " spent" : null].filter(Boolean).join(" · "), t.benefitPercent ? ` · ${t.benefitPercent}% off` : ""))); }))) : null,
-    h("section", { class: "section stack" }, h("div", { class: "row between" }, h("h2", {}, "Products"), viewToggle), r.products.length ? listBox : empty("This shop has not listed any products yet.", "Please check back later.")),
+    svc.node && h("div", { class: "section" }, svc.node),
+    r.products.length || !svc.hasAny ? h("section", { class: "section stack" }, h("div", { class: "row between" }, h("h2", {}, "Products"), viewToggle), r.products.length ? listBox : empty("This shop has not listed any products yet.", "Please check back later.")) : null,
     checkout, cartBar);
   drawList();
 }

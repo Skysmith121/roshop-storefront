@@ -781,3 +781,53 @@ html.qr-lock,html.qr-lock body{overflow:hidden}
 .rbx-form .button[type=submit]{justify-self:start}
 .rbx-actions{display:flex;flex-wrap:wrap;gap:.6rem;align-items:center;padding-top:.25rem;border-top:1px solid var(--line-soft)}
 @media(max-width:39.99rem){.rbx-form .button[type=submit]{justify-self:stretch}}
+
+/* ---- Robux via Plus and In-Game Gifting: public shop sections, checkout panels and the owner dashboard editors (see services-shop.js, services-owner.js) ---- */
+.svc-wrap{gap:1.75rem}
+.svc-block{display:grid;gap:.75rem;min-width:0;align-content:start}
+.svc-head{display:flex;flex-wrap:wrap;align-items:center;gap:.4rem .75rem}.svc-head h2{margin:0}
+.svc-robux{color:var(--robux);font-weight:700;white-space:nowrap}
+.badge[hidden]{display:none}
+.svc-tiers{list-style:none;margin:0;padding:0;display:grid;gap:.75rem;grid-template-columns:repeat(auto-fill,minmax(min(100%,16rem),1fr))}
+.svc-tier{display:grid;gap:.6rem;align-content:space-between;min-width:0;padding:var(--pad);border:1px solid var(--line);border-radius:var(--r);background:var(--surface)}
+.svc-tier.on{border-color:var(--accent);box-shadow:0 0 0 1px var(--accent) inset}
+.svc-tier-main{display:grid;gap:.2rem;min-width:0;overflow-wrap:anywhere}.svc-tier-main b{color:var(--strong)}
+.svc-tier-side{display:flex;flex-wrap:wrap;align-items:center;gap:.4rem .6rem}.svc-tier-side .button{margin-left:auto}
+.svc-tier-side .button[aria-disabled=true]{opacity:.5;cursor:not-allowed}
+.svc-games{display:grid;gap:.6rem;min-width:0}
+.svc-filter{max-width:100%}
+.svc-game{border:1px solid var(--line);border-radius:var(--r);background:var(--surface);min-width:0;overflow:hidden}
+.svc-game[hidden]{display:none}
+.svc-game.open{border-color:var(--accent)}
+.svc-trigger{display:flex;align-items:center;gap:.75rem;width:100%;min-height:3.25rem;padding:.55rem .9rem;background:transparent;border:0;color:var(--text);font:inherit;text-align:left;cursor:pointer}
+.svc-trigger:hover{background:var(--surface-2)}
+.svc-gtitle{display:grid;gap:.1rem;min-width:0;flex:1 1 auto;overflow-wrap:anywhere}.svc-gtitle b{color:var(--strong)}
+.svc-icon{flex:none;width:2.5rem;height:2.5rem;border-radius:var(--r-sm);object-fit:cover;background:var(--surface-2)}
+.svc-icon-ph{display:inline-grid;place-items:center;font-size:1.25rem}
+.svc-chev{flex:none;margin-left:auto;transition:transform .15s}
+.svc-trigger[aria-expanded=true] .svc-chev{transform:rotate(180deg)}
+@media(prefers-reduced-motion:reduce){.svc-chev{transition:none}}
+.svc-panel{border-top:1px solid var(--line-soft)}
+.svc-panel[hidden]{display:none}
+.svc-items{list-style:none;margin:0;padding:0;display:grid}
+.svc-item{display:grid;grid-template-columns:minmax(0,1fr) auto;grid-template-areas:"main qty" "meta qty";gap:.2rem .75rem;align-items:center;min-width:0;padding:.7rem .9rem}
+.svc-item+.svc-item{border-top:1px solid var(--line-soft)}
+.svc-item-main{grid-area:main;min-width:0;overflow-wrap:anywhere}.svc-item-main b{color:var(--strong)}
+.svc-item-meta{grid-area:meta;display:flex;flex-wrap:wrap;align-items:center;gap:.25rem .75rem;min-width:0}
+.svc-item>.qty,.svc-item>.badge{grid-area:qty;justify-self:end}
+@media(min-width:40rem){.svc-item{grid-template-columns:minmax(0,1fr) auto auto;grid-template-areas:"main meta qty";gap:.75rem 1.25rem}}
+.svc-order{gap:.75rem}
+.svc-recipient{border:0;padding:0;margin:0;display:grid;gap:.5rem;min-width:0}
+.svc-recipient legend{padding:0;margin-bottom:.25rem;font-weight:650}
+.svc-recipient .check{min-height:2.75rem}
+.svc-recipient input[type=radio]{width:auto;min-height:0;flex:none}
+.brows{list-style:none;margin:0;padding:0;display:grid;gap:.75rem}
+.brow{display:grid;gap:.6rem;min-width:0;padding:var(--pad);border:1px solid var(--line);border-radius:var(--r);background:var(--bg-raise)}
+.brow.bad{border-color:var(--bad-line)}
+.brow-fields{display:grid;gap:.6rem .75rem;grid-template-columns:repeat(auto-fit,minmax(min(100%,10rem),1fr));align-items:end}
+.brow-fields .check{min-height:2.75rem}
+.brow-fields .check input{width:auto;min-height:0;flex:none}
+.brow-wide{grid-column:1/-1;min-width:0}
+.svc-owner-game{display:flex;align-items:center;gap:.75rem;min-width:0}
+.svc-owner-title{display:grid;gap:.3rem;min-width:0;overflow-wrap:anywhere}
+.svc-owner-price{text-align:right;flex:none}

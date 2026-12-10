@@ -3,6 +3,7 @@ import { state, api, h, money, pesosToMinor, date, label, ICON, toast, loading, 
 import { shopPromos, staffManager } from "./shoptools.js";
 import { ownerQrPanel } from "./qr.js";
 import { checkoutLauncher, shopTickets, paymentMethodsManager, ownerActivations } from "./premium.js";
+import { robuxPlusPage, giftingPage } from "./services-owner.js";
 
 const act = (fn, ok) => async () => { try { await fn(); if (ok) toast(ok); state.render(); } catch (e) { toast(e.message, true); } };
 const dtLocal = s => (s ? s.slice(0, 16).replace(" ", "T") : "");
@@ -14,6 +15,8 @@ const SHOP_INFO = {
   orders: ["Orders", "Review payments, confirm orders and keep customers moving."],
   customers: ["Customers", "People who have ordered from this shop."],
   products: ["Products", "The listings customers can add to their cart."],
+  robuxplus: ["Robux via Plus", "The Robux amounts customers can order, with price and stock."],
+  gifting: ["In-Game Gifting", "Your supported games and the items and gamepasses you gift in them."],
   discounts: ["Discounts", "Automatic offers shown on your shop page."],
   promos: ["Promo Codes", "Codes customers type at checkout."],
   loyalty: ["Loyalty Tiers", "Reward repeat customers with tiers and discounts."],
@@ -24,7 +27,7 @@ const SHOP_INFO = {
 };
 const SHOP_GROUPS = [
   ["Operations", [["overview", "home"], ["orders", "orders"], ["customers", "customers"]]],
-  ["Shop offerings", [["products", "box"], ["discounts", "tag"], ["promos", "receipt"], ["loyalty", "star"]]],
+  ["Shop offerings", [["products", "box"], ["robuxplus", "coins"], ["gifting", "gift"], ["discounts", "tag"], ["promos", "receipt"], ["loyalty", "star"]]],
   ["Team", [["staff", "team"]]],
   ["Configuration", [["profile", "shops"], ["settings", "settings"], ["upgrade", "premium"]]],
   ["Updates", [["notifications", "bell", "/notifications", "Notifications"]]]
@@ -78,7 +81,7 @@ export async function dashboardPage(show, shopId, section) {
   // One cheap counts request, shared by the sidebar badge and the Overview page.
   meta.ov = api(`/api/shops/${shop.id}/overview`);
   meta.ov.then(o => shell.setBadge("orders", o.openOrders)).catch(() => {});
-  const fn = { overview, products, orders, customers, loyalty, profile, discounts, promos: shopPromos, staff: staffManager, settings, upgrade }[section];
+  const fn = { overview, products, robuxplus: s => robuxPlusPage(s, dataTable), gifting: s => giftingPage(s), orders, customers, loyalty, profile, discounts, promos: shopPromos, staff: staffManager, settings, upgrade }[section];
   if (!fn) return body.replaceChildren(empty("Unknown section."));
   try { body.replaceChildren(await fn(shop, meta, base)); } catch (e) { body.replaceChildren(errorPanel(e, () => state.render())); }
 }
@@ -503,6 +506,7 @@ const PATHS = {
   team: ["M9 11a3.5 3.5 0 1 0 0-7 3.5 3.5 0 0 0 0 7z", "M2.5 20c0-3.3 2.9-5.5 6.5-5.5s6.5 2.2 6.5 5.5", "M16 4.5a3.5 3.5 0 0 1 0 6.5", "M18 14.8c2 .6 3.5 2.3 3.5 5.2"],
   external: ["M14 4h6v6", "M20 4l-9 9", "M18 14v5H5V6h5"],
   check: ["M5 12.5l4.5 4.5L19 7.5"],
+  gift: ["M4 9h16v4H4z", "M12 9v12", "M5 13v7h14v-7", "M12 9c-2.5 0-4-1-4-2.5S9 4 10.5 4C12 4 12 7 12 9z", "M12 9c2.5 0 4-1 4-2.5S15 4 13.5 4C12 4 12 7 12 9z"],
   coins: ["M12 5c-4.4 0-8 1.1-8 2.5S7.6 10 12 10s8-1.1 8-2.5S16.4 5 12 5z", "M4 7.5v4C4 13 7.6 14 12 14s8-1 8-2.5v-4", "M4 11.5v4C4 17 7.6 18 12 18s8-1 8-2.5v-4"],
   lock: ["M6 11h12v9H6z", "M8.5 11V8a3.5 3.5 0 0 1 7 0v3"]
 };
