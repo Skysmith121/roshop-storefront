@@ -1,4 +1,4 @@
-import { STEPS, CATS, validateAnswer } from "./steps.js";
+import { STEPS, validateAnswer, showAnswer } from "./steps.js";
 
 export default {
   id: "applications", label: "Open a shop",
@@ -13,10 +13,10 @@ export default {
     if (!await ctx.confirm("Would you like to start a new shop application?", "Start", "Not now")) return;
     const ans = {}; const startedAt = Date.now();
     for (const st of STEPS) {
-      ans[st.key] = st.type === "choice" ? await ctx.pick(st.ask, CATS.map(c => ({ label: c, value: c })))
+      ans[st.key] = st.type === "choice" ? await ctx.pick(st.ask, st.options.map(c => ({ label: c, value: c })))
         : await ctx.ask(st.ask, { long: st.type === "long", optional: st.optional, validate: v => validateAnswer(st, v) });
     }
-    ctx.say("Here's your application:\n" + STEPS.map(s => `${s.name}: ${ans[s.key] || "—"}`).join("\n"));
+    ctx.say("Here's your application:\n" + STEPS.map(s => `${s.name}: ${showAnswer(s, ans[s.key]) || "—"}`).join("\n"));
     if (!await ctx.confirm("Submit this application? Nothing is sent until you confirm.", "Submit", "Cancel")) return ctx.say("Okay, nothing was submitted.");
     // The Worker validates and saves. Only the Platform Owner can approve.
     const r = await ctx.api("/api/applications", { method: "POST", body: { ...ans, website: "", elapsed: Date.now() - startedAt } });
