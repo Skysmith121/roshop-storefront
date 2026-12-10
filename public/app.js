@@ -1,5 +1,5 @@
 import { trustRow } from "./partner/badges.js";
-import { state, api, h, money, date, label, ICON, nodesOnly, offeringBadge, toast, loading, empty, errorPanel, go, USERNAME_PATTERN, USERNAME_HINT, checkUsername, officialBadge, statusBadge, logoEl, bannerEl, shopCard, form, say, secretPanel } from "./core.js";
+import { state, api, h, money, date, label, ICON, nodesOnly, offeringBadge, offeringLabel, OFFERING_BOTH, toast, loading, empty, errorPanel, go, USERNAME_PATTERN, USERNAME_HINT, checkUsername, officialBadge, statusBadge, logoEl, bannerEl, shopCard, form, say, secretPanel } from "./core.js";
 import { dashboardPage, ownerPage } from "./dashboard.js";
 import { staffPage } from "./staff.js";
 import { startAnnouncements } from "./announcement.js";
@@ -330,23 +330,58 @@ async function shopPage(uid) {
   const cartBar = h("div", { class: "cart", hidden: true }), checkout = h("div", { class: "stack" });
   dockObserver?.observe(cartBar);
   const subtotal = () => Object.entries(items).reduce((a, [id, q]) => a + byId[id].priceMinor * q, 0), count = () => Object.values(items).reduce((a, q) => a + q, 0);
-  const qtyEls = {};
+  const MAX_QTY = 100;   // same ceiling bump() has always applied; the Worker still re-validates price, stock and limits at checkout
+  const ctl = {};        // product id -> { q, minus, plus } for the view on screen; rebuilt every time the list is drawn
+  const syncCtl = id => {
+    const c = ctl[id], n = items[id] || 0;
+    if (!c) return;
+    c.q.textContent = n;
+    c.minus.setAttribute("aria-disabled", String(n <= 0));
+    c.plus.setAttribute("aria-disabled", String(n >= MAX_QTY));
+  };
   function drawCart() {
     cartBar.hidden = !count();
     cartBar.replaceChildren(h("div", {}, h("b", {}, `${count()} item${count() === 1 ? "" : "s"}`), " · ", money(subtotal())), h("button", { class: "button", onclick: review }, "Review order"));
-    for (const [id, el] of Object.entries(qtyEls)) el.textContent = items[id] || 0;
+    for (const id of Object.keys(ctl)) syncCtl(id);
     syncDock();
   }
-  const bump = (id, d) => { const n = Math.max(0, Math.min(100, (items[id] || 0) + d)); n ? items[id] = n : delete items[id]; persist(); drawCart(); };
+  const bump = (id, d) => { const n = Math.max(0, Math.min(MAX_QTY, (items[id] || 0) + d)); n ? items[id] = n : delete items[id]; persist(); drawCart(); };
   function review() {
     if (!state.me) { checkout.replaceChildren(h("div", { class: "notice" }, "Log in to place your order. ", h("a", { href: "/login?next=" + encodeURIComponent(location.pathname) }, "Log in"), " or ", h("a", { href: "/register" }, "create an account"), ".")); checkout.scrollIntoView(); return; }
     mountCheckout(checkout, [buildGroup(r, items)], st => { if (st.every(x => x.result)) { items = {}; drawCart(); } });
     checkout.scrollIntoView({ behavior: "smooth" });
   }
+  const canOrder = p => p.inStock && r.shop.acceptingOrders;
+  // One quantity control for both views, so the cart, the sticky bar and the limits behave identically in Cards and Table.
+  const qtyControl = p => {
+    const q = h("span", { "aria-live": "polite" }, 0);
+    const minus = h("button", { type: "button", "aria-label": "Remove one " + p.name, onclick: () => bump(p.id, -1) }, "−");
+    const plus = h("button", { type: "button", "aria-label": "Add one " + p.name, onclick: () => bump(p.id, 1) }, "+");
+    ctl[p.id] = { q, minus, plus };
+    return h("div", { class: "qty", role: "group", "aria-label": "Quantity of " + p.name }, minus, q, plus);
+  };
   const prod = p => h("article", { class: "product" }, h("h3", {}, p.name), p.description && h("p", { class: "muted small" }, p.description),
-    h("div", { class: "row between" }, h("span", { class: "price" }, money(p.priceMinor)), p.inStock ? (r.shop.acceptingOrders ? h("div", { class: "qty" }, h("button", { "aria-label": "Remove one " + p.name, onclick: () => bump(p.id, -1) }, "−"), (qtyEls[p.id] = h("span", { "aria-live": "polite" }, 0)), h("button", { "aria-label": "Add one " + p.name, onclick: () => bump(p.id, 1) }, "+")) : null) : h("span", { class: "badge bad" }, "Out of stock")),
+    h("div", { class: "row between" }, h("span", { class: "price" }, money(p.priceMinor)), p.inStock ? (canOrder(p) ? qtyControl(p) : null) : h("span", { class: "badge bad" }, "Out of stock")),
     p.lowStock && h("span", { class: "badge warn" }, "Low stock"),
     state.me && !r.isOwner && h("a", { class: "small muted", href: `/help?report=product:${p.id}` }, "Report this product"));
+  const prow = p => h("li", { class: "prow" },
+    h("div", { class: "pname" }, h("b", {}, p.name), state.me && !r.isOwner && h("a", { class: "small muted", href: `/help?report=product:${p.id}`, "aria-label": "Report " + p.name }, "Report")),
+    h("div", { class: "pmeta" }, h("span", { class: "price" }, money(p.priceMinor)),
+      !p.inStock ? h("span", { class: "badge bad" }, "Out of stock") : p.lowStock ? h("span", { class: "badge warn" }, "Low stock") : h("span", { class: "badge ok" }, "In stock")),
+    canOrder(p) ? qtyControl(p) : null);
+  // Products carry no offering tag of their own, so they are grouped under the offering the shop sells (a "Both" shop shows both).
+  const offer = s.category === OFFERING_BOTH || CATS.includes(s.category) ? s.category : "";
+  let view = "cards";   // Cards stays the default
+  const listBox = h("div", { class: "stack" }), viewBtns = {};
+  function drawList() {
+    for (const id of Object.keys(ctl)) delete ctl[id];
+    const body = view === "table" ? h("ul", { class: "plist", "aria-label": (offer ? offeringLabel(offer) + " " : "") + "products" }, r.products.map(prow)) : h("div", { class: "products" }, r.products.map(prod));
+    listBox.replaceChildren(...nodesOnly([offer && h("h3", { class: "offer-head" }, offeringBadge(offer)), body]));
+    for (const [k, b] of Object.entries(viewBtns)) b.setAttribute("aria-pressed", String(k === view));
+    drawCart();
+  }
+  const viewToggle = r.products.length ? h("div", { class: "viewtoggle", role: "group", "aria-label": "Product view" },
+    ["cards", "table"].map(k => viewBtns[k] = h("button", { type: "button", class: "vbtn", "aria-pressed": String(k === view), onclick: () => { if (view !== k) { view = k; drawList(); } } }, k === "cards" ? "Cards" : "Table"))) : null;
   const loy = r.loyalty;
   show(h("a", { href: "/" }, "← All shops"),
     h("div", { class: "hdr" }, bannerEl(s), h("div", { class: "body" }, logoEl(s), h("h1", {}, s.name), trustRow(s), h("div", { class: "row" }, offeringBadge(s.category), h("a", { class: "button sm ghost", href: `/profile/${s.uid}` }, "Profile " + s.uid), state.me && !r.isOwner && h("a", { class: "button sm ghost", href: `/help?report=shop:${s.uid}` }, "Report shop")), h("p", { class: "muted" }, s.description),
@@ -357,9 +392,9 @@ async function shopPage(uid) {
     loy.enabled && loy.tiers.length ? h("section", { class: "section" }, h("h2", {}, "Loyalty rewards"), h("p", { class: "muted small" }, loy.mode === "orders" ? "Tiers are earned by completed orders." : loy.mode === "spending" ? "Tiers are earned by total spending on completed orders." : "Tiers need both enough completed orders and enough spending."),
       loy.mine && h("div", { class: "notice good" }, loy.mine.tier ? `Your tier: ${loy.mine.tier.name}${loy.mine.tier.benefitPercent ? ` (${loy.mine.tier.benefitPercent}% off)` : ""}` : "You have no tier yet.", loy.mine.next ? ` · Next: ${loy.mine.next.name}` : ""),
       h("div", { class: "stack" }, loy.tiers.map(t => { const d = h("span", { class: "dot", "aria-hidden": "true" }, ICON[t.icon] || "⭐"); d.style.background = t.color; return h("div", { class: "tier" }, d, h("div", {}, h("b", {}, t.name), h("div", { class: "muted small" }, [loy.mode !== "spending" ? `${t.thresholdOrders} orders` : null, loy.mode !== "orders" ? money(t.thresholdSpendMinor) + " spent" : null].filter(Boolean).join(" · "), t.benefitPercent ? ` · ${t.benefitPercent}% off` : ""))); }))) : null,
-    h("section", { class: "section" }, h("h2", {}, "Products"), r.products.length ? h("div", { class: "products" }, r.products.map(prod)) : empty("This shop has not listed any products yet.", "Please check back later.")),
+    h("section", { class: "section stack" }, h("div", { class: "row between" }, h("h2", {}, "Products"), viewToggle), r.products.length ? listBox : empty("This shop has not listed any products yet.", "Please check back later.")),
     checkout, cartBar);
-  drawCart();
+  drawList();
 }
 
 
