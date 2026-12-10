@@ -82,7 +82,7 @@ export async function loadShopServices({ uid, shopName, acceptingOrders, isOwner
   /* ---- Robux via Plus ---- */
   // One unified price list. A service order holds exactly one tier (checkout-input.ts), so a line is 0 or 1 and choosing another line moves the choice.
   const tierCtl = {};      // tier id -> { li, q, minus, plus }
-  const stockText = t => !t.inStock ? h("span", { class: "svc-stock bad" }, "Out of stock") : t.lowStock ? h("span", { class: "svc-stock warn" }, "Low stock") : h("span", { class: "svc-stock ok" }, "In stock");
+  const stockText = t => t.inStock && robux.showStock === false ? null : !t.inStock ? h("span", { class: "svc-stock bad" }, "Out of stock") : t.lowStock ? h("span", { class: "svc-stock warn" }, "Low stock") : h("span", { class: "svc-stock ok" }, "In stock");
   const syncTier = id => {
     const c = tierCtl[id]; if (!c) return;
     const on = sel.tierId === id;
@@ -101,23 +101,25 @@ export async function loadShopServices({ uid, shopName, acceptingOrders, isOwner
     changed();
   }
   function tierEl(t) {
+    const stock = stockText(t);
     const what = rbx(t.robuxAmount) + " Robux";
     const q = h("span", { "aria-live": "polite" }, 0);
-    const minus = h("button", { type: "button", "aria-label": "Remove " + what, onclick: () => bumpTier(t.id, -1) }, "−");
+    const minus = h("button", { type: "button", "aria-label": "Remove " + what, onclick: () => { bumpTier(t.id, -1); plus.focus(); } }, "−");   // minus hides at 0, so focus moves to plus
     const plus = h("button", { type: "button", "aria-label": "Add " + what, onclick: () => bumpTier(t.id, 1) }, "+");
     const li = h("li", { class: "svc-line" },
-      h("p", {}, h("span", { class: "svc-robux" }, `${rbx(t.robuxAmount)} ROBUX`), " — ", h("b", {}, money(t.priceMinor)), " — ", stockText(t)),
+      h("div", { class: "svc-pack" }, h("p", { class: "svc-amount" }, h("b", {}, rbx(t.robuxAmount)), " Robux"), stock),
+      h("b", { class: "svc-price" }, money(t.priceMinor)),
       h("div", { class: "qty", role: "group", "aria-label": "Quantity of " + what }, minus, q, plus));
     tierCtl[t.id] = { li, q, minus, plus };
     return li;
   }
   function robuxSection() {
     for (const k of Object.keys(tierCtl)) delete tierCtl[k];
-    const names = new Set(robux.tiers.map(t => t.label));
+    const names = new Set(robux.tiers.map(t => t.label)), title = names.size === 1 ? [...names][0] : "Robux via Plus";
     return h("section", { class: "svc-block", "aria-labelledby": "svc-rbx-h" },
       robux.note && h("p", { class: "muted" }, robux.note),
       h("div", { class: "svc-pricelist" },
-        h("div", { class: "svc-head" }, h("h2", { id: "svc-rbx-h" }, names.size === 1 ? [...names][0] : "Robux via Plus"), offeringBadge("Robux via Plus")),
+        h("div", { class: "svc-head" }, h("h2", { id: "svc-rbx-h" }, title), title !== "Robux via Plus" && offeringBadge("Robux via Plus")),
         h("ul", {}, robux.tiers.map(tierEl)),
         h("p", { class: "muted small" }, "One package per order.")));
   }

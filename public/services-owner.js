@@ -86,12 +86,25 @@ export async function robuxPlusPage(shop, dataTable) {
   const nameCard = h("div", { class: "rvp-card rvp-body rvp-name" },
     h("div", { class: "row" }, h("label", { for: "rvp-name" }, "Package Name"), infoBtn), nameInput, nameHelp);
 
-  /* ---- stock display: reports what the shop page really does. No setting for it exists in the schema, so the switch is locked on. ---- */
+  /* ---- stock display: saved as soon as it is switched ---- */
+  const stockSwitch = h("button", { type: "button", class: "rvp-switch", role: "switch", "aria-label": "Show stock to customers", "aria-describedby": "rvp-stock-note", onclick: toggleStock });
+  const drawSwitch = () => { const on = data.showStock !== false; stockSwitch.setAttribute("aria-checked", String(on)); stockSwitch.textContent = on ? "ON" : "OFF"; };
+  async function toggleStock() {
+    const next = data.showStock === false;
+    stockSwitch.disabled = true;
+    try {
+      guard(shop);
+      await request(base, { method: "PUT", body: { showStock: next } });
+      data.showStock = next; toast(next ? "Stock status is now shown." : "Stock status is now hidden.");
+    } catch (e) { toast(e.message, true); }
+    stockSwitch.disabled = !writable; drawSwitch();
+  }
+  stockSwitch.disabled = !writable; drawSwitch();
   const stockCard = card("Stock Display", { icon: "cube" },
     h("div", { class: "rvp-toggle" },
       h("div", {}, h("b", {}, "Show stock to customers"), h("p", { class: "muted small" }, "Display stock status beside Robux packages.")),
-      h("button", { type: "button", class: "rvp-switch", role: "switch", "aria-checked": "true", "aria-label": "Show stock to customers (always on)", "aria-describedby": "rvp-stock-note", disabled: true }, "ON")),
-    h("p", { class: "rvp-note muted small", id: "rvp-stock-note" }, "Always on for now. Customers see In stock, Low stock or Out of stock, never your exact quantity."));
+      stockSwitch),
+    h("p", { class: "rvp-note muted small", id: "rvp-stock-note" }, "When off, In stock and Low stock are hidden. Sold-out packages still say Out of stock. You can still manage stock here."));
 
   /* ---- service switch + customer note ---- */
   const offNotice = h("div", { class: "notice warn row between", role: "status" });
