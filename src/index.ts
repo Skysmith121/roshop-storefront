@@ -22,6 +22,10 @@ import { handleShopServicesPublicRoute, handleShopServicesOwnerRoute } from "./r
 import { handleOrderServiceRoute } from "./roblox-gifting/order-service-routes";
 import { sweepClosedOrderProofs } from "./roblox-gifting/order-proof-purge";
 import { processProofDeletions, housekeeping, processObjectCleanup } from "./retention";
+import { handleOrderSessionRoute, pushOrderSession } from "./order-session";
+
+/* Per-order live session Durable Object (bound as ORDER_SESSION in wrangler.jsonc). */
+export { OrderSession } from "./order-session";
 
 async function route(request: Request, env: Env): Promise<Response> {
   const url = new URL(request.url), method = request.method;
@@ -74,8 +78,19 @@ async function authed(request: Request, env: Env, user: AuthUser, method: string
   /* shop services: owner management (Phase 2) */
   { const r = await handleShopServicesOwnerRoute(request, env, user, method, seg); if (r) return r; }
 
+  /* dedicated order session: role-aware snapshot and the live WebSocket into the order's Durable Object */
+  { const r = await handleOrderSessionRoute(request, env, user, method, seg); if (r) return r; }
+
   /* service orders, staff final price, delivery proof, order close with immediate proof purge (Phase 3); answers before the orders block below */
-  { const r = await handleOrderServiceRoute(request, env, user, method, seg); if (r) return r; }
+  {
+    const r = await handleOrderServiceRoute(request, env, user, method, seg);
+    if (r) {
+      // A successful buyer / shop mutation on one order is pushed live to everyone viewing that order's session.
+      if (method === "POST" && r.ok && a === "orders" && n === 4 && (c === "status" || c === "delivery-proof" || c === "final-price"))
+        await pushOrderSession(env, b, { proofAdded: c === "delivery-proof" });
+      return r;
+    }
+  }
 
   /* applications */
   if (is("GET", "applications", "mine")) return Shops.myApplications(env, user);
@@ -227,6 +242,7 @@ export default {
   async fetch(request: Request, env: Env): Promise<Response> {
     try {
       const response = await route(request, env);
+      if (response.status === 101 || response.webSocket) return response;   // live order session: the WebSocket handshake passes through untouched
       const headers = new Headers(response.headers);
       headers.set("x-content-type-options", "nosniff");
       headers.set("referrer-policy", "strict-origin-when-cross-origin");

@@ -5,6 +5,7 @@ import { computeQuote, recomputeLoyalty } from "./loyalty";
 import { shopAccess, hasPermission, isStaffOf } from "./staff";
 import * as Promos from "./promos";
 import { qrInfo, qrInfoByShopUid, type QrInfo } from "./paymentQr";
+import { pushOrderSession } from "./order-session";
 
 /** Applies an optional promo code AFTER the existing shop discount and loyalty benefit (neither is recalculated). Returns the adjusted quote plus the promo outcome. */
 async function withPromo<Q extends { subtotal: number; discount: number; total: number; breakdown: { type: string; label: string; amountMinor: number }[] }>(env: Env, shopId: string, customerId: string, q: Q, rawCode: unknown): Promise<{ q: Q; promo: Promos.PromoResult | null }> {
@@ -195,13 +196,28 @@ export async function updateOrderStatus(request: Request, env: Env, user: AuthUs
   const isShop = isOwnerOfShop || staffOk;
   if (!order || (!isShop && !isBuyer)) return error("Order not found.", 404);
   if (!(NEXT[order.status] ?? []).includes(b.status)) return error(`An order that is ${order.status.replace("_", " ")} cannot be changed to ${b.status}.`, 409);
-  if (!isShop && !(b.status === "cancelled" && CUSTOMER_CANCELLABLE.includes(order.status))) return error("You can only cancel an order that has not been paid.", 403);
+
+  /* Dual confirmation. An order closes as completed only when BOTH the shop marked it delivered (ownerCompleted) and the buyer confirmed
+     receipt (buyerReceived). Stored in existing columns: while the order is processing, completed_at set = the shop marked it delivered;
+     status 'completed' = the buyer confirmed after that. Nothing closes it on a timer. */
+  if (b.status === "completed") {
+    const ownerCompleted = !!order.completed_at;
+    if (isShop) {
+      if (ownerCompleted) return error("Already marked delivered. Waiting for the buyer to confirm they received it.", 409);
+      const mark = await env.DB.prepare("UPDATE orders SET completed_at=datetime('now'),updated_at=datetime('now') WHERE id=? AND status='processing' AND completed_at IS NULL").bind(orderId).run();
+      if (!mark.meta.changes) return error("This order was just updated. Refresh and try again.", 409);
+      await audit(env, user.id, "order.owner_delivered", "order", orderId, "success", staffOk ? { shopId: order.shop_id, staff: 1 } : {});
+      return json({ ok: true, status: "processing", ownerCompleted: true, buyerReceived: false });
+    }
+    if (!ownerCompleted) return error("The shop has not marked this order delivered yet.", 409);
+    // The buyer's "Order received": both confirmations are now in, so the order closes as completed below.
+  } else if (!isShop && !(b.status === "cancelled" && CUSTOMER_CANCELLABLE.includes(order.status))) return error("You can only cancel an order that has not been paid.", 403);
 
   // When the shop requires proof (only possible while R2 is enabled), payment cannot be confirmed before a proof was submitted.
   if (b.status === "processing" && order.proof_required && order.status !== "payment_review" && await activeBucket(env, "proofs"))
     return error("This shop requires payment proof. Wait for the customer to submit it.", 409);
   const paymentStatus = b.status === "processing" ? "approved" : b.status === "refunded" ? "refunded" : b.status === "rejected" && order.payment_status !== "approved" ? "rejected" : order.payment_status;
-  const upd = await env.DB.prepare(`UPDATE orders SET status=?,payment_status=?,completed_at=CASE WHEN ?1='completed' THEN datetime('now') ELSE completed_at END,updated_at=datetime('now') WHERE id=? AND status=?`)
+  const upd = await env.DB.prepare(`UPDATE orders SET status=?,payment_status=?,completed_at=CASE WHEN ?1='completed' THEN datetime('now') WHEN ?1 IN ('cancelled','rejected') THEN NULL ELSE completed_at END,updated_at=datetime('now') WHERE id=? AND status=?`)
     .bind(b.status, paymentStatus, orderId, order.status).run();
   if (!upd.meta.changes) return error("This order was just updated. Refresh and try again.", 409);
 
@@ -216,7 +232,7 @@ export async function updateOrderStatus(request: Request, env: Env, user: AuthUs
   if (b.status === "completed") await deleteProofsNow(env, orderId);
   if (["cancelled", "rejected"].includes(b.status)) await Promos.releaseRedemption(env, orderId);   // a promo code use is given back with the stock
   await audit(env, user.id, "order.status_update", "order", orderId, "success", staffOk ? { from: order.status, to: b.status, shopId: order.shop_id, staff: 1 } : { from: order.status, to: b.status });
-  return json({ ok: true, status: b.status });
+  return json({ ok: true, status: b.status, ...(b.status === "completed" ? { ownerCompleted: true, buyerReceived: true } : {}) });
 }
 
 /**
@@ -277,6 +293,7 @@ export async function uploadPaymentProof(request: Request, env: Env, user: AuthU
     ]);
   } catch { await bucket.delete(key).catch(() => {}); return error("Could not save the proof. Please try again.", 500); }
   await audit(env, user.id, "payment_proof.submit", "order", orderId, "success", { proofId });
+  await pushOrderSession(env, orderId);   // the shop sees the new proof live in the order session
   return json({ ok: true, proofId }, 201);
 }
 export async function listProofs(env: Env, user: AuthUser, orderId: string) {
