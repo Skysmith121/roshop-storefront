@@ -2,6 +2,7 @@ import type { AuthUser, Env } from "../types";
 import { json, error, id, audit, rateLimit, activeBucket } from "../security";
 import { proofType } from "../images";
 import { canActForShop, loadOrder, viewerRole } from "./order-access";
+import { SESSION_TTL_MS, deleteDeliveryProofs } from "../order-session";
 
 /**
  * Delivery proof: a screenshot or PDF a staff member attaches to show an order was delivered. Private R2 objects in the same bucket as
@@ -9,6 +10,9 @@ import { canActForShop, loadOrder, viewerRole } from "./order-access";
  *
  *   POST /api/orders/:id/delivery-proof   multipart "file"   shop owner / staff with orders_update; only while the order is processing; up to 3, 3 MB each
  *   GET  /api/delivery-proofs/:proofId                       the buyer, the owner, staff with orders_view
+ *
+ * A delivery proof is valid for 1 hour after upload. The order's live-session Durable Object deletes it on its 1-hour alarm, and every read
+ * here enforces the same limit: at or past created_at + 1 hour it is treated as removed and cleaned up from R2 and D1 on the spot.
  */
 const MAX_BYTES = 3 * 1024 * 1024, MAX_PER_ORDER = 3;
 
@@ -43,9 +47,14 @@ export async function uploadDeliveryProof(request: Request, env: Env, user: Auth
 export async function viewDeliveryProof(env: Env, user: AuthUser, proofId: string): Promise<Response> {
   if (!env.PAYMENT_PROOFS) return error("Proof storage unavailable.", 503);
   const p = typeof proofId === "string" && proofId.length <= 64
-    ? await env.DB.prepare("SELECT object_key,mime_type,order_id FROM order_delivery_proofs WHERE id=?").bind(proofId).first<any>() : null;
+    ? await env.DB.prepare("SELECT object_key,mime_type,order_id,created_at FROM order_delivery_proofs WHERE id=?").bind(proofId).first<any>() : null;
   const o = p ? await loadOrder(env, p.order_id) : null;
   if (!p || !o || !await viewerRole(env, user, o)) return error("Proof not found.", 404);
+  const created = Date.parse(String(p.created_at || "").replace(" ", "T") + (/[zZ]$/.test(String(p.created_at || "")) ? "" : "Z"));
+  if (!Number.isFinite(created) || Date.now() >= created + SESSION_TTL_MS) {
+    await deleteDeliveryProofs(env, p.order_id, false);
+    return error("This delivery proof has expired and was removed.", 410);
+  }
   const obj = await env.PAYMENT_PROOFS.get(p.object_key);
   if (!obj) return error("Proof not found.", 404);
   return new Response(obj.body, { headers: { "content-type": p.mime_type, "cache-control": "private, no-store", "x-content-type-options": "nosniff", "content-disposition": "inline", "content-security-policy": "default-src 'none'; sandbox" } });
