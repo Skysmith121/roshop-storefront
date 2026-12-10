@@ -34,10 +34,19 @@ export async function loadShopServices({ uid, shopName, acceptingOrders, isOwner
   adopt(rbxRes, giftRes);
 
   const sel = { tierId: null, expId: null, items: {} };
+  const passes = {};                                   // game id -> live gamepasses
+  const codes = { robux: {}, gifting: {} }, quotes = {};
+  const loadPasses = (expId, force) => {
+    if (passes[expId] && !force && !passes[expId].error) return passes[expId].wait;
+    const p = passes[expId] = { list: [], error: "", loading: true };
+    return p.wait = request(`/api/marketplace/shops/${uid}/experiences/${expId}/gamepasses`)
+      .then(r => { p.list = r.items; }, e => { p.error = e.message; }).finally(() => { p.loading = false; });
+  };
+  const itemsOf = e => [...e.items, ...(passes[e.id]?.list ?? [])];
   const canOrder = () => open && !isOwner;
   const tierOf = id => robux?.tiers.find(t => t.id === id) ?? null;
   const expOf = id => gift?.experiences.find(e => e.id === id) ?? null;
-  const itemOf = id => { for (const e of gift?.experiences ?? []) { const it = e.items.find(i => i.id === id); if (it) return { it, exp: e }; } return null; };
+  const itemOf = id => { for (const e of gift?.experiences ?? []) { const it = itemsOf(e).find(i => i.id === id); if (it) return { it, exp: e }; } return null; };
   const orderable = it => it.estimatedPriceMinor != null && it.estimatedPriceMinor > 0;
 
   /* ---- selection (kept per shop for this tab) ---- */
@@ -52,12 +61,32 @@ export async function loadShopServices({ uid, shopName, acceptingOrders, isOwner
     for (const id of Object.keys(sel.items)) { const f = itemOf(id); if (!exp || !f || f.exp.id !== exp.id || !orderable(f.it)) delete sel.items[id]; }
     if (!Object.keys(sel.items).length) sel.expId = null;
   };
-  { const saved = readStore()[uid]; if (saved) { sel.tierId = typeof saved.tierId === "string" ? saved.tierId : null; sel.expId = typeof saved.expId === "string" ? saved.expId : null; for (const [id, q] of Object.entries(saved.items || {})) if (Number.isSafeInteger(q) && q > 0) sel.items[id] = Math.min(q, MAX_QTY); prune(); persist(); } }
+  { const saved = readStore()[uid]; if (saved) { if (Object.keys(saved.items || {}).some(k => k.startsWith("gp:"))) await loadPasses(saved.expId); sel.tierId = typeof saved.tierId === "string" ? saved.tierId : null; sel.expId = typeof saved.expId === "string" ? saved.expId : null; for (const [id, q] of Object.entries(saved.items || {})) if (Number.isSafeInteger(q) && q > 0) sel.items[id] = Math.min(q, MAX_QTY); prune(); persist(); } }
 
   const giftCount = () => Object.values(sel.items).reduce((a, q) => a + q, 0);
   const giftTotal = () => Object.entries(sel.items).reduce((a, [id, q]) => a + (itemOf(id)?.it.estimatedPriceMinor ?? 0) * q, 0);
   const count = () => (sel.tierId ? 1 : 0) + giftCount();
-  const subtotalMinor = () => (tierOf(sel.tierId)?.priceMinor ?? 0) + giftTotal();
+  const rawOf = k => k === "robux" ? tierOf(sel.tierId)?.priceMinor ?? 0 : giftTotal();
+  const subtotalMinor = () => ["robux", "gifting"].reduce((a, k) => a + (quotes[k]?.sig === sigOf(k) ? quotes[k].totalMinor : rawOf(k)), 0);   // after discounts
+  const selectionBody = k => k === "robux" ? { shopUid: uid, service: "robux_plus", tierId: sel.tierId } : { shopUid: uid, service: "in_game_gifting", items: Object.entries(sel.items).map(([itemId, quantity]) => ({ itemId, quantity })) };
+  const sigOf = k => JSON.stringify([selectionBody(k), rawOf(k), codes[k].code, codes[k].scope]);
+  const pending = {};
+  async function refreshQuote(k) {
+    if (!canOrder() || !rawOf(k)) return;
+    const sig = sigOf(k);
+    if (pending[k] === sig) return;
+    pending[k] = sig;
+    try {
+      const r = await request("/api/orders/service/preview", { method: "POST", body: { ...selectionBody(k), promoCode: codes[k].code, promoScope: codes[k].scope } });
+      if (sig !== sigOf(k)) return;
+      codes[k].error = r.promoError || "";
+      if (r.promoError) { codes[k].code = codes[k].scope = undefined; }
+      quotes[k] = { ...r, sig: sigOf(k) };
+    } catch (e) { codes[k].error = e.status === 401 ? "Sign in to see discounts and apply codes." : e.message; }
+    finally { if (pending[k] === sig) delete pending[k]; }
+    for (const p of panels) p.draw();
+    onChange?.();
+  }
   const isEstimate = () => giftCount() > 0 && gift?.pricingMode === "staff_confirmed";
 
   const panels = new Set();
@@ -77,7 +106,7 @@ export async function loadShopServices({ uid, shopName, acceptingOrders, isOwner
     const after = shown.map(e => e.p);
     if (after.length !== before.length || after.some((p, i) => p !== before[i])) host.replaceChildren(...after.map(p => p.el));
   }
-  const changed = () => { persist(); syncAll(); syncPanels(); for (const p of panels) { if (p.el.isConnected) p.draw(); else panels.delete(p); } onChange?.(); };
+  const changed = () => { refreshQuote("robux"); refreshQuote("gifting"); persist(); syncAll(); syncPanels(); for (const p of panels) { if (p.el.isConnected) p.draw(); else panels.delete(p); } onChange?.(); };
 
   /* ---- Robux via Plus ---- */
   // One unified price list. A service order holds exactly one tier (checkout-input.ts), so a line is 0 or 1 and choosing another line moves the choice.
@@ -132,12 +161,12 @@ export async function loadShopServices({ uid, shopName, acceptingOrders, isOwner
     const n = sel.items[id] || 0, f = itemOf(id), blocked = !canOrder() || !f || !orderable(f.it);
     c.q.textContent = n;
     c.minus.setAttribute("aria-disabled", String(n <= 0));
-    c.plus.setAttribute("aria-disabled", String(blocked || n >= MAX_QTY));
+    c.plus.setAttribute("aria-disabled", String(blocked || n >= (f?.it.live ? 1 : MAX_QTY)));
   };
   const syncHeads = () => {
     for (const e of gift?.experiences ?? []) {
       const el = heads[e.id]; if (!el) continue;
-      const n = e.items.reduce((a, i) => a + (sel.items[i.id] || 0), 0);
+      const n = itemsOf(e).reduce((a, i) => a + (sel.items[i.id] || 0), 0);
       el.textContent = n ? `${n} selected` : ""; el.hidden = !n;
     }
   };
@@ -153,7 +182,7 @@ export async function loadShopServices({ uid, shopName, acceptingOrders, isOwner
       if (sel.expId && sel.expId !== exp.id && Object.keys(sel.items).length) { toast(`Your selection is from ${expOf(sel.expId)?.title ?? "another game"}. Gift items from one game per order: place or clear that order first.`, true); return; }
       if (!n && Object.keys(sel.items).length >= MAX_LINES) { toast(`You can gift up to ${MAX_LINES} different items per order.`, true); return; }
     }
-    const next = Math.max(0, Math.min(MAX_QTY, n + d));
+    const next = Math.max(0, Math.min(it.live ? 1 : MAX_QTY, n + d));
     if (next === n) return;
     if (next) { sel.items[it.id] = next; sel.expId = exp.id; } else { delete sel.items[it.id]; if (!Object.keys(sel.items).length) sel.expId = null; }
     changed();
@@ -167,7 +196,7 @@ export async function loadShopServices({ uid, shopName, acceptingOrders, isOwner
   };
   const priceText = it => it.estimatedPriceMinor == null ? "No price yet" : (gift.pricingMode === "staff_confirmed" ? "≈ " : "") + money(it.estimatedPriceMinor);
   const itemEl = (it, exp) => h("li", { class: "svc-item" },
-    h("div", { class: "svc-item-main" }, h("b", {}, it.name), " ", h("span", { class: "badge" }, it.kind === "gamepass" ? "Gamepass" : "Item"), it.description && h("div", { class: "muted small" }, it.description)),
+    h("div", { class: "svc-item-main" }, it.live && (it.iconUrl ? h("img", { class: "svc-icon", src: it.iconUrl, alt: "", loading: "lazy" }) : h("span", { class: "svc-icon svc-icon-ph", "aria-hidden": "true" }, "🎟")), " ", h("b", {}, it.name), " ", h("span", { class: "badge" }, it.kind === "gamepass" ? "Gamepass" : "Item"), it.description && h("div", { class: "muted small" }, it.description)),
     h("div", { class: "svc-item-meta" }, h("span", { class: "svc-robux" }, `R$ ${rbx(it.robuxPrice)}`), h("span", { class: "price" }, priceText(it))),
     orderable(it) && canOrder() ? qtyControl(it, exp) : h("span", { class: "badge" }, orderable(it) ? "Not available" : "No price yet"));
 
@@ -179,12 +208,21 @@ export async function loadShopServices({ uid, shopName, acceptingOrders, isOwner
     const chev = h("span", { class: "svc-chev", "aria-hidden": "true" }, "▾");
     const icon = exp.iconUrl ? h("img", { class: "svc-icon", src: exp.iconUrl, alt: "", loading: "lazy" }) : h("span", { class: "svc-icon svc-icon-ph", "aria-hidden": "true" }, "🎮");
     const btn = h("button", { type: "button", class: "svc-trigger", "aria-expanded": "false", "aria-controls": pid },
-      icon, h("span", { class: "svc-gtitle" }, h("b", {}, exp.title), h("span", { class: "muted small" }, `${exp.items.length} item${exp.items.length === 1 ? "" : "s"}`)), count, chev);
+      icon, h("span", { class: "svc-gtitle" }, h("b", {}, exp.title), h("span", { class: "muted small" }, "Browse gamepasses and items")), count, chev);
     const panel = h("div", { class: "svc-panel", id: pid, role: "region", "aria-label": exp.title + " items", hidden: true },
-      h("ul", { class: "svc-items" }, exp.items.map(it => itemEl(it, exp))));
+      );
+    const paint = () => {
+      const p = passes[exp.id], list = itemsOf(exp);
+      fill(panel, h("ul", { class: "svc-items" }, list.map(it => itemEl(it, exp))),
+        p?.loading && h("p", { class: "muted small", role: "status" }, "Loading gamepasses…"),
+        p?.error && h("div", { class: "notice warn" }, p.error),
+        p && !p.loading && !p.error && !p.list.length && h("p", { class: "muted small" }, "No gamepasses are on sale for this game."),
+        h("button", { type: "button", class: "button sm ghost", disabled: p?.loading, onclick: () => { loadPasses(exp.id, true).then(paint); paint(); } }, "Reload gamepasses"));
+      syncAll();
+    };
     const el = h("article", { class: "svc-game", "data-title": exp.title.toLowerCase() }, btn, panel);
     const set = open_ => { btn.setAttribute("aria-expanded", String(open_)); panel.hidden = !open_; el.classList.toggle("open", open_); };
-    btn.addEventListener("click", () => set(panel.hidden));
+    btn.addEventListener("click", () => { set(panel.hidden); if (!panel.hidden) { loadPasses(exp.id).then(paint); paint(); } });
     el.addEventListener("keydown", ev => { if (ev.key === "Escape" && !panel.hidden) { ev.stopPropagation(); set(false); btn.focus(); } });
     return el;
   }
@@ -202,6 +240,7 @@ export async function loadShopServices({ uid, shopName, acceptingOrders, isOwner
       filter, list);
   }
 
+  refreshQuote("robux"); refreshQuote("gifting");
   const node = robux || gift ? h("div", { class: "stack svc-wrap" }) : null;
   const drawNode = () => {
     if (!node) return;
@@ -212,7 +251,7 @@ export async function loadShopServices({ uid, shopName, acceptingOrders, isOwner
 
   async function reload() {
     [rbxRes, giftRes] = await Promise.all([get(`/api/marketplace/shops/${uid}/services/robux-plus`), get(`/api/marketplace/shops/${uid}/services/in-game-gifting`)]);
-    adopt(rbxRes, giftRes); prune(); persist();
+    adopt(rbxRes, giftRes); if (sel.expId && passes[sel.expId]) await loadPasses(sel.expId, true); prune(); delete quotes.robux; delete quotes.gifting; refreshQuote("robux"); refreshQuote("gifting"); persist();
     syncPanels();
     if (node) { const keep = [...node.querySelectorAll(".svc-game.open")].map(a => a.dataset.title); drawNode(); for (const a of node.querySelectorAll(".svc-game")) if (keep.includes(a.dataset.title)) a.querySelector(".svc-trigger").click(); }
     for (const p of panels) if (p.el.isConnected) p.draw();
@@ -243,6 +282,9 @@ export async function loadShopServices({ uid, shopName, acceptingOrders, isOwner
       else body.items = Object.entries(sel.items).map(([itemId, quantity]) => ({ itemId, quantity }));
       if (st.mode === "typed") { const name = st.typed.trim(); if (!/^[A-Za-z0-9_]{1,45}$/.test(name)) { st.err = "Enter up to 45 letters, numbers or underscores."; return draw(); } body.recipientUsername = name; }
       else if (!st.saved) { st.err = "Save your Roblox username in your account, or enter the recipient's username."; return draw(); }
+      const q = quotes[kind]?.sig === sigOf(kind) ? quotes[kind] : null;
+      if (q) { body.expectedTotalMinor = q.totalMinor; body.promoCode = codes[kind].code; body.promoScope = codes[kind].scope; }
+      else if (codes[kind].code) { st.err = "Still checking your code. Try again in a moment."; refreshQuote(kind); return draw(); }
       st.busy = true; st.err = ""; draw();
       try {
         const r = await request("/api/orders/service", { method: "POST", body });
@@ -253,11 +295,31 @@ export async function loadShopServices({ uid, shopName, acceptingOrders, isOwner
         reload();   // fresh stock and prices after the order
       } catch (e) {
         const code = e.data?.code;
-        if (e.status === 409 && ["TIER_CHANGED", "TOTAL_CHANGED", "TIER_UNAVAILABLE", "ITEM_UNAVAILABLE", "OUT_OF_STOCK", "EXPERIENCE_UNAVAILABLE"].includes(code)) {
+        if (e.status === 409 && ["TIER_CHANGED", "TOTAL_CHANGED", "TIER_UNAVAILABLE", "ITEM_UNAVAILABLE", "OUT_OF_STOCK", "EXPERIENCE_UNAVAILABLE", "PROMO_INVALID"].includes(code)) {
           st.err = e.message; await reload(); if (code === "TIER_CHANGED" || code === "TOTAL_CHANGED") st.notice = "The price was updated. Please check the new total and confirm again.";
           toast(st.notice || e.message, true);
         } else st.err = e.message;
       } finally { st.busy = false; draw(); }
+    }
+
+    function promoBox(scope, label) {
+      const c = codes[kind], on = c.code && c.scope === scope;
+      const input = h("input", { value: on ? c.code : c[scope] ?? "", disabled: on, maxlength: "40", autocomplete: "off", autocapitalize: "characters", "aria-label": label, oninput: e => { c[scope] = e.target.value; } });
+      const act = () => { c.error = ""; if (on) { c.code = c.scope = undefined; } else { const v = input.value.trim(); if (!v) return; c.code = v; c.scope = scope; } draw(); onChange?.(); refreshQuote(kind); };
+      return h("div", { class: "field" }, h("b", { class: "small" }, label), h("div", { class: "row" }, input, h("button", { type: "button", class: "button sm ghost", disabled: !canOrder(), onclick: act }, on ? "Remove" : "Apply")));
+    }
+    function priceBox() {
+      const c = codes[kind], q = quotes[kind]?.sig === sigOf(kind) ? quotes[kind] : null;
+      const row = (a, b) => h("div", { class: "row between" }, h("span", {}, a), h("span", {}, b));
+      const off = f => (q?.breakdown ?? []).filter(f).map(x => row(`${x.type === "promo" ? (x.scope === "shop" ? "Shop Promo" : "Platform Promo") : x.type === "loyalty" ? "Loyalty Tier" : "Shop Discount"}: ${x.label}`, "-" + money(x.amountMinor)));
+      return h("div", { class: "stack" },
+        promoBox("shop", "Shop Promo Code"),
+        c.showPlatform || c.scope === "platform" ? promoBox("platform", "Platform Promo Code") : h("button", { type: "button", class: "button sm ghost", onclick: () => { c.showPlatform = true; draw(); } }, "Add Platform Promo Code"),
+        h("small", { class: "muted" }, "One code per order: applying one replaces the other."),
+        c.error && h("div", { class: "notice warn", role: "alert" }, c.error),
+        c.code && q && h("div", { class: "notice good", role: "status" }, "Code applied."),
+        row("Subtotal", money(total())), ...off(() => true),
+        h("div", { class: "row between" }, h("b", {}, staff() ? "Estimated total" : "Total"), h("b", {}, money(q ? q.totalMinor : total()))));
     }
 
     function draw() {
@@ -280,8 +342,7 @@ export async function loadShopServices({ uid, shopName, acceptingOrders, isOwner
       const gameTitle = kind === "gifting" ? expOf(sel.expId)?.title : "";
       fill(el,
         h("h2", {}, title), gameTitle && h("p", { class: "muted" }, "Game: ", h("b", {}, gameTitle)), ...rows,
-        h("div", { class: "row between" }, h("b", {}, staff() ? "Estimated total" : "Total"), h("b", {}, money(total()))),
-        h("p", { class: "muted small" }, "Promo codes and loyalty tier discounts apply to product orders only, not to Robux via Plus or In-Game Gifting."),
+        priceBox(),
         staff() && h("p", { class: "muted small" }, "The shop confirms your final price after you place the order. You will not be asked to pay before that."),
         h("fieldset", { class: "field svc-recipient" }, h("legend", {}, "Who receives it?"),
           h("label", { class: "check" }, h("input", { type: "radio", name: "rcp-" + kind, checked: st.mode === "saved", disabled: !st.saved, onchange: () => { st.mode = "saved"; draw(); } }), savedLabel),
@@ -296,7 +357,7 @@ export async function loadShopServices({ uid, shopName, acceptingOrders, isOwner
           h("button", { class: "button ghost", type: "button", disabled: st.busy, onclick: () => { if (kind === "robux") sel.tierId = null; else { sel.items = {}; sel.expId = null; } changed(); } }, "Clear selection")));
     }
     loadSaved().then(name => { st.saved = name; if (!name) st.mode = "typed"; draw(); });
-    draw();
+    draw(); refreshQuote(kind);
     return { el, draw, st };
   }
 
