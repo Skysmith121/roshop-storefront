@@ -26,6 +26,17 @@ export function estimateGiftPriceMinor(robuxPrice: number, rateMinorPer1000Robux
   return Math.ceil((robuxPrice * rateMinorPer1000Robux) / 1000);
 }
 
+/**
+ * Gamepass prices are whole pesos: Robux price x the shop's rate, rounded to the NEAREST peso (Math.round), returned in centavos (a multiple of 100).
+ * A gamepass never rounds down to free: the lowest price is one peso. Returns null when the shop has no rate yet.
+ * Used by the public gamepass list AND the checkout validation (checkout-gifting.ts), so the card, the cart and the order always agree to the peso.
+ */
+export function estimateGamepassPriceMinor(robuxPrice: number, rateMinorPer1000Robux: number): number | null {
+  if (!Number.isSafeInteger(robuxPrice) || robuxPrice < 1 || !Number.isSafeInteger(rateMinorPer1000Robux) || rateMinorPer1000Robux < 1) return null;
+  const pesos = Math.round((robuxPrice * rateMinorPer1000Robux) / 1000 / 100);
+  return Math.max(1, pesos) * 100;
+}
+
 export async function readGiftingSettings(env: Env, shopId: string): Promise<GiftingSettings> {
   const r = await env.DB.prepare(`SELECT enabled,rate_minor_per_1000_robux,show_regional_pricing_disclaimer,require_staff_price_confirmation,allow_custom_game,note
     FROM shop_gifting_settings WHERE shop_id=?`).bind(shopId).first<any>();

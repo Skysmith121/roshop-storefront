@@ -5,7 +5,7 @@ import { robloxGet } from "./roblox-http";
 import { cleanLine, safeHttpsUrl } from "./roblox-parse";
 import { lookupRobloxExperience } from "./roblox-experiences";
 import { ownedShop, publicShopByUid, shopNotFound } from "./shop-owner-gate";
-import { estimateGiftPriceMinor, readGiftingSettings } from "./gifting-pricing";
+import { estimateGamepassPriceMinor, readGiftingSettings } from "./gifting-pricing";
 
 export interface Gamepass { passId: string; name: string; robuxPrice: number; iconUrl: string | null; }
 type Result = { ok: true; passes: Gamepass[]; truncated: boolean } | { ok: false };
@@ -55,7 +55,7 @@ export async function publicGamepasses(env: Env, shopUid: string, experienceId: 
   const f = s.enabled ? await experiencePasses(env, shop.id, experienceId) : null;
   if (!f) return error("That game is not offered by this shop.", 404);
   if (!f.result.ok) return error("Gamepasses could not be loaded from Roblox. Try again shortly.", 503);
-  return json({ truncated: f.result.truncated, items: f.result.passes.map(p => ({ id: `gp:${experienceId}:${p.passId}`, kind: "gamepass", name: p.name, description: "", robuxPrice: p.robuxPrice, iconUrl: p.iconUrl, estimatedPriceMinor: estimateGiftPriceMinor(p.robuxPrice, s.rateMinorPer1000Robux), live: true })) });
+  return json({ truncated: f.result.truncated, items: f.result.passes.map(p => ({ id: `gp:${experienceId}:${p.passId}`, kind: "gamepass", name: p.name, description: "", robuxPrice: p.robuxPrice, iconUrl: p.iconUrl, estimatedPriceMinor: estimateGamepassPriceMinor(p.robuxPrice, s.rateMinorPer1000Robux), live: true })) });
 }
 
 export async function ownerRefreshGamepasses(request: Request, env: Env, user: AuthUser, shopId: string, experienceId: string) {
