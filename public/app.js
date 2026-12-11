@@ -64,6 +64,14 @@ function renderNav() {
   nav.classList.remove("open"); document.querySelector("#menu-btn").setAttribute("aria-expanded", "false");
 }
 document.querySelector("#menu-btn").addEventListener("click", e => { const open = document.querySelector("#nav").classList.toggle("open"); e.currentTarget.setAttribute("aria-expanded", String(open)); });
+/* Top-bar search: sends the words to the marketplace, which searches shops by name and description (same search box as on the landing page). */
+const topSearch = document.querySelector("#top-search");
+topSearch?.addEventListener("submit", e => {
+  e.preventDefault();
+  const v = topSearch.elements.q.value.trim().slice(0, 60);
+  topSearch.elements.q.blur();
+  go(v ? "/?q=" + encodeURIComponent(v) : "/");
+});
 /* The Menu drawer also closes on Escape and when the page behind it is tapped. */
 const closeMenu = (refocus = false) => { const nav = document.querySelector("#nav"), btn = document.querySelector("#menu-btn"); if (!nav.classList.contains("open")) return; nav.classList.remove("open"); btn.setAttribute("aria-expanded", "false"); if (refocus) btn.focus(); };
 document.addEventListener("keydown", e => { if (e.key === "Escape") closeMenu(true); });
@@ -126,7 +134,11 @@ const ICONS = {
   grid: ["M4 4h6v6H4z", "M14 4h6v6h-6z", "M4 14h6v6H4z", "M14 14h6v6h-6z"],
   arrow: ["M5 12h14", "M13 6l6 6-6 6"],
   star: ["M12 3l2.7 5.6 6.1.9-4.4 4.3 1 6.1L12 17l-5.4 2.9 1-6.1L3.2 9.5l6.1-.9L12 3z"],
-  check: ["M5 12.5l4.2 4.2L19 7"]
+  check: ["M5 12.5l4.2 4.2L19 7"],
+  cart: ["M3 4h2.2l2 11h10.6l2-8H6.2", "M9 18.9a.9.9 0 1 0 0 1.8.9.9 0 0 0 0-1.8z", "M17 18.9a.9.9 0 1 0 0 1.8.9.9 0 0 0 0-1.8z"],
+  flag: ["M5 21V4", "M5 4h11l-2 4 2 4H5"],
+  user: ["M12 12a4 4 0 1 0 0-8 4 4 0 0 0 0 8z", "M4 21a8 8 0 0 1 16 0"],
+  settings: ["M4 7h10", "M18 7h2", "M4 17h2", "M10 17h10", "M16 5v4", "M8 15v4"]
 };
 function icon(name, cls = "lp-i") {
   const s = document.createElementNS(SVG_NS, "svg");
@@ -183,6 +195,7 @@ async function home() {
       tog("flag-premium", "crown", "Premium Shops", premiumOnly, () => { premiumOnly = !premiumOnly; }));
   };
   drawChips(); drawFlags(); more.onclick = () => { page++; load(false); };
+  const q0 = (new URLSearchParams(location.search).get("q") || "").trim().slice(0, 60);   // from the top-bar search
   const search = h("form", { class: "search", role: "search", onsubmit: e => { e.preventDefault(); q = e.currentTarget.q.value.trim(); load(true); } },
     h("input", { name: "q", type: "search", placeholder: "Search shops", "aria-label": "Search shops", maxlength: "60", class: "grow" }),
     h("select", { "aria-label": "Sort shops", onchange: e => { sort = e.target.value; load(true); } }, h("option", { value: "popular" }, "Most completed orders"), h("option", { value: "new" }, "Newest")),
@@ -257,6 +270,7 @@ async function home() {
      1. Paint the cached public snapshot from IndexedDB immediately (first visit: calm in-place loading state).
      2. One check against the API: stats + first page of shops. Only when the result differs from the cache is IndexedDB rewritten and the page redrawn.
      3. Later checks happen only when the tab becomes visible again after a cooldown, or on the Refresh button. No timers; a hidden tab makes no requests. */
+  if (q0) { q = q0; search.q.value = q0; load(true); requestAnimationFrame(() => toShops()); }
   let cachedSig = null, painted = false, checking = false;
   const defaultView = () => !q && !category && sort === "popular" && !flagged();
   const paintStats = st => { stats.textContent = `${st.shops} open shop${st.shops === 1 ? "" : "s"} · ${st.completedOrders} completed order${st.completedOrders === 1 ? "" : "s"}`; };
@@ -334,7 +348,7 @@ async function shopPage(uid) {
   const getItems = () => { const e = cart.get()[uid]; if (!e) return {}; for (const id of Object.keys(e.items)) if (!byId[id]) delete e.items[id]; return e.items; };
   let items = getItems();
   const persist = () => { const c = cart.get(); if (Object.keys(items).length) c[uid] = { shopId: r.shopId, name: s.name, items }; else delete c[uid]; cart.set(c); };
-  const cartBar = h("div", { class: "cart", hidden: true });
+  const cartBar = h("div", { class: "cart sh-cart", hidden: true });
   dockObserver?.observe(cartBar);
   const subtotal = () => Object.entries(items).reduce((a, [id, q]) => a + byId[id].priceMinor * q, 0) + svc.subtotalMinor(), count = () => Object.values(items).reduce((a, q) => a + q, 0) + svc.count();
   const MAX_QTY = 100;   // same ceiling bump() has always applied; the Worker still re-validates price, stock and limits at checkout
@@ -346,10 +360,14 @@ async function shopPage(uid) {
     c.minus.setAttribute("aria-disabled", String(n <= 0));
     c.plus.setAttribute("aria-disabled", String(n >= MAX_QTY));
   };
+  // Sticky bottom bar: "<N> items • ₱<Total>" and Proceed to Checkout. It stays in view on any shop that sells something; the button is off until something is selected.
   function drawBar() {
-    cartBar.hidden = !count();
-    const total = subtotal();
-    cartBar.replaceChildren(h("div", {}, h("b", {}, `${count()} item${count() === 1 ? "" : "s"}`), " · ", money(total), svc.isEstimate() ? " (estimate)" : ""), h("button", { class: "button", onclick: review }, "Review order"));
+    const n = count(), total = subtotal();
+    cartBar.hidden = !(r.products.length || svc.hasAny);
+    cartBar.replaceChildren(
+      h("span", { class: "sh-cart-ico", "aria-hidden": "true" }, icon("cart", "sh-i lg")),
+      h("div", { class: "sh-cart-sum", role: "status" }, h("b", {}, `${n} item${n === 1 ? "" : "s"}`), " • ", h("span", { class: "sh-cart-total" }, money(total)), svc.isEstimate() ? h("small", { class: "muted" }, " (estimate)") : null),
+      h("button", { class: "button sh-checkout", type: "button", disabled: !n, onclick: () => { if (count()) review(); } }, "Proceed to Checkout", icon("arrow", "sh-i")));
   }
   function drawCart() {
     drawBar();
@@ -391,9 +409,32 @@ async function shopPage(uid) {
   const viewToggle = r.products.length ? h("div", { class: "viewtoggle", role: "group", "aria-label": "Product view" },
     ["cards", "table"].map(k => viewBtns[k] = h("button", { type: "button", class: "vbtn", "aria-pressed": String(k === view), onclick: () => { if (view !== k) { view = k; drawList(); } } }, k === "cards" ? "Cards" : "Table"))) : null;
   const loy = r.loyalty;
+  const partner = !!(s.officialPartner || s.is_official_partner);
+  const tagline = s.description || (offer ? offeringLabel(offer) + " from an independent shop." : "Welcome to our shop.");
+  const hero = h("section", { class: "sh-hero", "aria-labelledby": "sh-title" },
+    h("div", { class: "sh-hero-mark" }, logoEl(s)),
+    h("div", { class: "sh-hero-main" },
+      s.premium && h("span", { class: "sh-premium", title: "Premium Subscriber" }, icon("crown", "sh-i"), "Premium"),
+      h("h1", { id: "sh-title", class: "sh-title" }, h("span", { class: "sh-name" }, s.name),
+        s.verified && h("img", { class: "trust-icon sh-ver", src: "/partner/verified.svg", alt: "Verified shop" }),
+        partner && h("img", { class: "trust-icon sh-ver", src: "/partner/partner.svg", alt: "Official Partner" })),
+      h("p", { class: "sh-tag" }, tagline)),
+    h("p", { class: "sh-promo", "aria-hidden": "true" }, "Get more", h("br"), "with less!"));
+  hero.style.setProperty("--sh-accent", s.accent || "var(--accent)");
+  if (s.banner) hero.style.setProperty("--sh-banner", `url("${s.banner}")`);
+  const pill = (ico, text, cls = "") => h("li", { class: "sh-pill " + cls }, icon(ico, "sh-i"), text);
+  const pillLink = (ico, text, href, cls = "") => h("li", {}, h("a", { class: "sh-pill " + cls, href }, icon(ico, "sh-i"), text));
+  const nDone = s.completedOrders;
+  const pills = h("ul", { class: "sh-pills", "aria-label": "Shop highlights and actions" },
+    (s.verified || partner) && pill("shield", "Trusted Shop"),
+    s.acceptingOrders && pill("bolt", "Fast Delivery"),
+    pill("star", `${nDone} Completed Order${nDone === 1 ? "" : "s"}`),
+    offeringBadge(s.category) && h("li", { class: "sh-offer" }, offeringBadge(s.category)),
+    pillLink("user", "Profile " + s.uid, `/profile/${s.uid}`),
+    r.isOwner && pillLink("settings", "Manage this shop", "/dashboard"),
+    state.me && !r.isOwner && pillLink("flag", "Report Shop", `/help?report=shop:${s.uid}`, "end"));
   show(h("a", { href: "/" }, "← All shops"),
-    h("div", { class: "hdr" }, bannerEl(s), h("div", { class: "body" }, logoEl(s), h("h1", {}, s.name), trustRow(s), h("div", { class: "row" }, offeringBadge(s.category), h("a", { class: "button sm ghost", href: `/profile/${s.uid}` }, "Profile " + s.uid), state.me && !r.isOwner && h("a", { class: "button sm ghost", href: `/help?report=shop:${s.uid}` }, "Report shop")), h("p", { class: "muted" }, s.description),
-      h("p", { class: "meta" }, `${s.completedOrders} completed orders`), r.isOwner && h("a", { class: "button sm ghost", href: "/dashboard" }, "Manage this shop"))),
+    h("div", { class: "sh-top" }, hero, pills),
     s.hidden ? h("div", { class: "notice warn section", role: "status" }, h("b", {}, "Closed and hidden from the public. "), "Only the shop owner, its staff and the platform can see this preview; customers see “unavailable” and cannot order.", r.isOwner ? h("span", {}, " ", h("a", { href: `/dashboard/${r.shopId}/settings` }, "Reopen in Settings")) : null)
       : !s.acceptingOrders && h("div", { class: "notice section" }, "This shop is not accepting orders right now."),
     r.discounts.length ? h("section", { class: "section" }, h("h2", {}, "Offers"), h("div", { class: "row" }, r.discounts.map(d => h("span", { class: "badge ok" }, `${d.label}: ${d.kind === "percent" ? d.amount + "% off" : money(d.amount) + " off"}${d.minPurchaseMinor ? ` (min ${money(d.minPurchaseMinor)})` : ""}`)))) : null,
