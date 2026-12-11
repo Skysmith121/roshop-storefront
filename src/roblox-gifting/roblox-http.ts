@@ -45,9 +45,10 @@ async function send<T>(url: string, init: RequestInit): Promise<HttpOutcome<T>> 
   });
 }
 
-export const robloxGet = <T = any>(url: string) => send<T>(url, { method: "GET", headers: { accept: "application/json" } });
+const USER_AGENT = "RoShopStoreFront/1.0 (public username lookup)";
+export const robloxGet = <T = any>(url: string) => send<T>(url, { method: "GET", headers: { accept: "application/json", "user-agent": USER_AGENT } });
 export const robloxPost = <T = any>(url: string, body: unknown) =>
-  send<T>(url, { method: "POST", headers: { accept: "application/json", "content-type": "application/json" }, body: JSON.stringify(body) });
+  send<T>(url, { method: "POST", headers: { accept: "application/json", "content-type": "application/json", "user-agent": USER_AGENT }, body: JSON.stringify(body) });
 
 /** Test hook: clears the rate-limit pause. */
 export function resetRobloxHttpState() { pausedUntil = 0; }

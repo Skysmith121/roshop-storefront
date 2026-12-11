@@ -27,6 +27,7 @@ export async function handleCustomerRobloxRoute(request: Request, env: Env, user
   const body = await readJson(request);
   const result = await saveCustomerRobloxUsername(env, user.id, body?.username);
   if (result.ok) return json(result);
-  const status = result.code === "not_found" ? 404 : result.code === "invalid" ? 400 : 409;
-  return error(result.message, status);
+  // Exact name unknown: 404 with up to 5 close matches (or why they could not be loaded), so the page can offer "Did you mean...".
+  if (result.code === "not_found") return json({ error: result.message, code: "not_found", suggestions: result.suggestions, ...(result.suggestionsError ? { suggestionsError: result.suggestionsError } : {}) }, 404);
+  return error(result.message, result.code === "invalid" ? 400 : 409);
 }

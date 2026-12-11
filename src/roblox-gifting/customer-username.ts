@@ -1,7 +1,7 @@
 import type { Env } from "../types";
 import { audit } from "../security";
 import { isLookupableRobloxName, robloxProfileUrl } from "./roblox-parse";
-import { lookupRobloxUser, type RobloxUserProfile } from "./roblox-users";
+import { lookupRobloxUser, type RobloxUserProfile, type SuggestionsError } from "./roblox-users";
 
 /**
  * A customer's PRIVATE Roblox username.
@@ -44,6 +44,8 @@ export interface StoredRobloxUsername {
   status: StoredStatus;       // confirmed | pending (still to be re-checked) | not_found (Roblox says it does not exist)
   message?: string;           // plain-language explanation for pending / not_found
   profile?: RobloxProfileView; // present when this call just resolved the profile
+  suggestions?: RobloxUserProfile[];   // close matches, only with status "not_found"
+  suggestionsError?: SuggestionsError; // why suggestions could not be loaded (Roblox busy / unreachable)
   updatedAt: string | null;
 }
 
@@ -89,19 +91,20 @@ export async function refreshStoredUsername(env: Env, accountId: string): Promis
   if (!stored || stored.status !== "pending") return stored;
   try {
     if (!retryDue(accountId)) return stored;
-    const found = await lookupRobloxUser(stored.username);
+    const found = await lookupRobloxUser(stored.username, { suggest: true });
     if (found.status === "found") {
       await promoteToConfirmed(env, accountId, stored.username, found.profile);
       return { username: found.profile.username, foundOnRoblox: true, status: "confirmed", profile: profileView(found.profile), updatedAt: stored.updatedAt };
     }
-    if (found.status === "not_found") return { ...stored, status: "not_found", message: NOT_FOUND_MESSAGE };
+    if (found.status === "not_found") return { ...stored, status: "not_found", message: NOT_FOUND_MESSAGE, ...(found.suggestions?.length ? { suggestions: found.suggestions } : {}), ...(found.suggestionsError ? { suggestionsError: found.suggestionsError } : {}) };
   } catch (e) { console.error("Roblox username re-check skipped", String(e)); }
   return stored;
 }
 
 export type SaveResult =
   | { ok: true; username: string; foundOnRoblox: boolean; unchanged: boolean; verification: "confirmed" | "pending"; profile?: RobloxProfileView; notice?: string }
-  | { ok: false; code: "invalid" | "not_found" | "account_unavailable"; message: string };
+  | { ok: false; code: "invalid" | "account_unavailable"; message: string }
+  | { ok: false; code: "not_found"; message: string; suggestions: RobloxUserProfile[]; suggestionsError?: SuggestionsError };
 
 /**
  * Attach or update the username. One Roblox lookup, and only when the name actually changed (or was never confirmed).
@@ -121,12 +124,14 @@ export async function saveCustomerRobloxUsername(env: Env, accountId: string, ra
 
   let username = check.username, userId: string | null = null, notice: string | undefined;
   let profile: RobloxProfileView | undefined;
-  const found = await lookupRobloxUser(username);
+  const found = await lookupRobloxUser(username, { suggest: true });
   if (found.status === "found") {
     username = found.profile.username; userId = found.profile.id;
     profile = profileView(found.profile);
   } else if (found.status === "not_found") {
-    return { ok: false, code: "not_found", message: "No Roblox user with that username was found. Check the spelling." };
+    // Exact name unknown: hand back up to 5 close matches so the customer can pick the right account with one tap.
+    return { ok: false, code: "not_found", message: "No Roblox user with that exact username was found. Check the spelling or pick a close match below.",
+      suggestions: found.suggestions ?? [], ...(found.suggestionsError ? { suggestionsError: found.suggestionsError } : {}) };
   } else {
     // 429, timeout or any upstream problem: this says nothing about the name's format, so the save goes ahead as Pending.
     notice = "Saved as Pending verification. Roblox's lookup is temporarily rate limited or unavailable, so we'll re-check automatically once it clears.";
