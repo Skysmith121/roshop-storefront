@@ -603,8 +603,7 @@ input[name=months]:disabled{opacity:.55;cursor:not-allowed}
 @container (min-width:46rem){.lp-hero-in{grid-template-columns:minmax(0,1.2fr) minmax(0,.8fr);align-items:center}.lp-art{display:grid}}
 
 .lp-trust{list-style:none;margin:1rem 0 0;padding:0;display:grid;grid-template-columns:minmax(0,1fr);gap:1px;background:var(--line-soft);border:1px solid var(--line);border-radius:var(--r-lg);overflow:hidden;box-shadow:var(--shadow)}
-@media(min-width:36rem){.lp-trust{grid-template-columns:repeat(2,minmax(0,1fr))}}
-@media(min-width:62rem){.lp-trust{grid-template-columns:repeat(4,minmax(0,1fr))}}
+@media(min-width:48rem){.lp-trust{grid-template-columns:repeat(3,minmax(0,1fr))}}
 .lp-trust li{display:flex;gap:.85rem;align-items:center;min-width:0;padding:1rem 1.15rem;background:var(--surface)}
 .lp-trust li>div{min-width:0}
 .lp-trust b{display:block;color:var(--strong);line-height:1.25}
@@ -618,7 +617,7 @@ input[name=months]:disabled{opacity:.55;cursor:not-allowed}
 .lp-head h2{margin:0}.lp-head p{margin:.1rem 0 0}
 .lp-hico{width:2.75rem;height:2.75rem}
 .lp-section>h2{margin-bottom:1rem}
-.lp-section [tabindex="-1"]{scroll-margin-top:8.5rem}
+.lp-section [tabindex="-1"]{scroll-margin-top:7.5rem}
 #shops,#top-shops,#categories,#how{scroll-margin-top:8.5rem}
 
 .lp-cats{display:grid;gap:1rem;grid-template-columns:repeat(auto-fit,minmax(min(100%,19rem),1fr))}
@@ -648,6 +647,9 @@ input[name=months]:disabled{opacity:.55;cursor:not-allowed}
 .lp-fgroup .chips{flex:1 1 auto;min-width:0}
 .lp-flabel{color:var(--muted);font-size:var(--fs-caption);font-weight:800;letter-spacing:.07em;text-transform:uppercase;min-width:5.25rem}
 .chip .lp-i{vertical-align:-.2em}
+.filters .chip{display:inline-flex;align-items:center;gap:.4rem}
+.lp-head .row{flex-wrap:wrap;gap:.5rem}
+.lp-head h2{margin:0}
 .filters .chip.flag-verified,.filters .chip.flag-premium{display:inline-flex;align-items:center;gap:.4rem}
 .filters .chip.flag-verified .lp-i{color:var(--verified-fg)}.filters .chip.flag-premium .lp-i{color:var(--premium-fg)}
 .filters .chip.flag-verified[aria-pressed=true]{background:var(--verified-bg);border-color:var(--verified-fg);color:var(--verified-fg)}
@@ -665,13 +667,6 @@ input[name=months]:disabled{opacity:.55;cursor:not-allowed}
 @media(prefers-reduced-motion:reduce){.lp-cat:hover,.lp-cat:hover .lp-cat-go{transform:none}.lp-float{animation:none}}
 
 /* Section links in the sticky header (landing page only; empty and hidden everywhere else) */
-.subnav{border-top:1px solid var(--line-soft)}
-.subnav:empty{display:none}
-.subnav{display:flex;gap:.25rem;max-width:var(--wrap);margin:0 auto;padding:.2rem var(--gutter);overflow-x:auto;scrollbar-width:none}
-.subnav:empty{display:none}
-.subnav a{flex:none;display:inline-flex;align-items:center;min-height:2.5rem;padding:0 .85rem;border-radius:var(--pill);color:var(--muted);font-size:var(--fs-label);font-weight:650;text-decoration:none;white-space:nowrap}
-.subnav a[aria-current="page"]{color:var(--on-accent);background:var(--accent)}
-.subnav a:hover{background:var(--surface-2);color:var(--strong)}
 
 /* ---- Shop payment QR: inline view, customer panel, owner preview and the click-to-zoom lightbox (see public/qr.js) ---- */
 .qr-panel{padding:.75rem 0 0;border-top:1px solid var(--line-soft)}

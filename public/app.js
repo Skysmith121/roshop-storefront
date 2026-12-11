@@ -50,7 +50,7 @@ const logout = async () => { await api("/api/auth/logout", { method: "POST", bod
 // "Shop" jumps to the shop directory: on the landing page it scrolls there, from anywhere else it opens the landing page and then scrolls (see home()).
 const goShop = e => {
   e.preventDefault();
-  if (location.pathname === "/") { document.querySelector('#subnav a[href="#shops"]')?.click(); return; }
+  if (location.pathname === "/") { const t = document.getElementById("shops-h"); if (t) { t.scrollIntoView(); t.focus({ preventScroll: true }); } return; }
   state.pendingShops = true; go("/");
 };
 function renderNav() {
@@ -117,7 +117,7 @@ const routes = [
 ];
 state.render = async () => {
   stopOrderSession();   // leaving an order session closes its live connection and timers
-  renderNav(); refreshUnread(); setChildren("#subnav", [], { optional: true }); show(loading()); syncDock(); window.scrollTo(0, 0); document.title = "RoShop StoreFront";
+  renderNav(); refreshUnread(); show(loading()); syncDock(); window.scrollTo(0, 0); document.title = "RoShop StoreFront";
   const path = location.pathname.replace(/\/+$/, "") || "/";
   for (const [re, fn] of routes) {
     const m = re.exec(path); if (!m) continue;
@@ -161,23 +161,29 @@ const MARKET_COOLDOWN_MS = 5 * 60 * 1000; // a returning tab / re-mounted market
 let marketLastCheck = 0;
 
 async function home() {
-  let q = "", category = "", sort = "popular", page = 1, verifiedOnly = false, premiumOnly = false, token = 0;
+  let q = "", category = "", sort = "popular", page = 1, bestOnly = false, verifiedOnly = false, trustedOnly = false, token = 0;
+  let bestUids = null; // uids of the best-selling shops, loaded once when the Best Seller filter is first used
   const grid = h("div", { class: "shops" }), more = h("button", { class: "button ghost", type: "button", hidden: true }, "Show more shops"), status = h("div", { "aria-live": "polite" });
-  const chips = h("div", { class: "chips", role: "group", "aria-label": "Offerings" });
-  const flags = h("div", { class: "chips", role: "group", "aria-label": "Shop badges" });
+  const chips = h("div", { class: "chips", role: "group", "aria-label": "Shop filters" });
   const stats = h("p", { class: "stats-line" });
   const heading = h("h2", { id: "shops-h", tabindex: "-1" }, "Shops");
-  const offerCards = []; // the offering cards, so their pressed state follows the filter
   const scrollToEl = el => { el.scrollIntoView(); el.focus({ preventScroll: true }); };
   const toShops = () => scrollToEl(heading);
-  const flagged = () => verifiedOnly || premiumOnly;
-  // The marketplace API has no Verified/Premium filter, so those two toggles filter the shops it returns. Missing or false fields simply do not match.
-  const keep = s => (!verifiedOnly || s.verified === true) && (!premiumOnly || s.premium === true);
+  const flagged = () => bestOnly || verifiedOnly || trustedOnly;
+  // The marketplace API has no badge filters, so Best Seller / Verified Shop / Trusted Shop filter the shops it returns.
+  // Trusted Shop = Verified or Official Partner (the same rule the shop page uses). Missing or false fields simply do not match.
+  const keep = s => (!bestOnly || (bestUids && bestUids.has(s.uid))) && (!verifiedOnly || s.verified === true) && (!trustedOnly || s.verified === true || s.officialPartner === true);
+  const flagNames = () => [bestOnly && "Best Seller", verifiedOnly && "Verified", trustedOnly && "Trusted"].filter(Boolean).join(" and ");
   async function load(reset) {
     const mine = ++token; // a newer search/filter click makes any older response stale
     if (reset) { page = 1; grid.replaceChildren(); }
     status.replaceChildren(loading()); more.hidden = true;
     try {
+      if (bestOnly && !bestUids) {
+        const top = await api("/api/marketplace/shops?sort=popular&page=1");
+        if (mine !== token) return;
+        bestUids = new Set(top.shops.filter(s => s.completedOrders > 0).slice(0, 4).map(s => s.uid));
+      }
       let added = 0, hasMore = false;
       // With a badge filter on, keep fetching pages (up to 10) until a screenful of matches is found, so a sparse filter never looks empty while more shops exist.
       for (let tries = 0; tries < 10; tries++) {
@@ -190,92 +196,53 @@ async function home() {
         page++;
       }
       status.replaceChildren();
-      if (!grid.children.length) status.replaceChildren(flagged() ? empty("No " + [verifiedOnly && "Verified", premiumOnly && "Premium"].filter(Boolean).join(" and ") + " shops match yet.", "Turn off a badge filter, or try different words or the other offering.") : q || category ? empty("No shops match yet.", "Try different words or the other offering.") : empty("No shops are open yet.", "Check back soon."));
+      if (!grid.children.length) status.replaceChildren(flagged() ? empty("No " + flagNames() + " shops match yet.", "Turn off a filter, or try different words.") : q || category ? empty("No shops match yet.", "Try different words or another offering.") : empty("No shops are open yet.", "Check back soon."));
       more.hidden = !hasMore;
     } catch (e) { if (mine === token) status.replaceChildren(errorPanel(e, () => load(false))); }
   }
+  // One chip row: All Stores, the two offerings, then the badge toggles. "All Stores" clears every filter.
   const drawChips = () => {
-    chips.replaceChildren(...["", ...CATS].map(c => h("button", { class: "chip", type: "button", "aria-pressed": String(category === c), onclick: () => { category = c; drawChips(); load(true); } }, c || "All offerings")));
-    offerCards.forEach(b => b.setAttribute("aria-pressed", String(b.dataset.category === category)));
+    const pick = (text, on, set, ico) => h("button", { class: "chip", type: "button", "aria-pressed": String(on), onclick: () => { set(); drawChips(); load(true); } }, ico && icon(ico), text);
+    chips.replaceChildren(
+      pick("All Stores", !category && !flagged(), () => { category = ""; bestOnly = verifiedOnly = trustedOnly = false; }),
+      ...CATS.map(c => pick(c, category === c, () => { category = category === c ? "" : c; }, c === CATS[0] ? "bag" : "gift")),
+      pick("Best Seller", bestOnly, () => { bestOnly = !bestOnly; }, "star"),
+      pick("Verified Shop", verifiedOnly, () => { verifiedOnly = !verifiedOnly; }, "shield"),
+      pick("Trusted Shop", trustedOnly, () => { trustedOnly = !trustedOnly; }, "check"));
   };
-  const drawFlags = () => {
-    const tog = (cls, ico, text, on, set) => h("button", { class: "chip " + cls, type: "button", "aria-pressed": String(on), onclick: () => { set(); drawFlags(); load(true); } }, icon(ico), text);
-    flags.replaceChildren(
-      tog("flag-verified", "shield", "Verified Shops", verifiedOnly, () => { verifiedOnly = !verifiedOnly; }),
-      tog("flag-premium", "crown", "Premium Shops", premiumOnly, () => { premiumOnly = !premiumOnly; }));
-  };
-  drawChips(); drawFlags(); more.onclick = () => { page++; load(false); };
+  drawChips(); more.onclick = () => { page++; load(false); };
   const q0 = (new URLSearchParams(location.search).get("q") || "").trim().slice(0, 60);   // from the top-bar search
   const search = h("form", { class: "search", role: "search", onsubmit: e => { e.preventDefault(); q = e.currentTarget.q.value.trim(); load(true); } },
-    h("input", { name: "q", type: "search", placeholder: "Search shops", "aria-label": "Search shops", maxlength: "60", class: "grow" }),
-    h("select", { "aria-label": "Sort shops", onchange: e => { sort = e.target.value; load(true); } }, h("option", { value: "popular" }, "Most completed orders"), h("option", { value: "new" }, "Newest")),
+    h("input", { name: "q", type: "search", placeholder: "Search shops...", "aria-label": "Search shops", maxlength: "60", class: "grow" }),
+    h("select", { "aria-label": "Sort shops", onchange: e => { sort = e.target.value; load(true); } }, h("option", { value: "popular" }, "Most Completed Sales"), h("option", { value: "new" }, "Newest")),
     h("button", { class: "button", type: "submit" }, "Search"));
-  // Same filter and scroll as before. The card is a button, so its parts are spans (headings and paragraphs are not valid inside a button).
-  const offer = (c, cls, ico, text) => {
-    const b = h("button", { class: "lp-cat " + cls, type: "button", "aria-pressed": "false", onclick: () => { category = c; drawChips(); load(true); toShops(); } },
-      h("span", { class: "lp-cat-ico" }, icon(ico, "lp-i lg")),
-      h("span", { class: "lp-cat-body" }, h("span", { class: "lp-cat-title" }, c), h("span", { class: "lp-cat-text" }, text)),
-      h("span", { class: "lp-cat-go", "aria-hidden": "true" }, icon("arrow")));
-    b.dataset.category = c; offerCards.push(b); return b;
-  };
   const trust = (ico, title, text) => h("li", {}, h("span", { class: "lp-ti" }, icon(ico, "lp-i lg")), h("div", {}, h("b", {}, title), h("span", {}, text)));
   const sell = !state.me || state.me.role !== "platform_owner";
   const logoImg = h("img", { class: "lp-art-logo", src: "/roshop-logo.png", alt: "", loading: "eager", decoding: "async" });
   logoImg.addEventListener("error", () => logoImg.remove());
-  const topGrid = h("div", { class: "shops lp-top" });
+  const viewAll = h("button", { class: "button ghost", type: "button", onclick: () => { q = ""; search.q.value = ""; category = ""; bestOnly = verifiedOnly = trustedOnly = false; sort = "popular"; search.querySelector("select").value = "popular"; drawChips(); load(true); toShops(); } }, "View All Shops →");
   const refreshBtn = h("button", { class: "button ghost sm", type: "button", onclick: () => refresh() }, "Refresh");
-  const topSection = h("section", { class: "section lp-section", id: "top-shops", "aria-labelledby": "top-h", hidden: true },
-    h("div", { class: "lp-head" }, h("div", { class: "lp-head-main" }, h("span", { class: "lp-hico" }, icon("star", "lp-i lg")), h("div", {}, h("h2", { id: "top-h", tabindex: "-1" }, "High-Rated Shops"), h("p", { class: "muted" }, "Ranked by completed orders, the track record each shop has earned.")))),
-    topGrid);
   show(h("section", { class: "lp-hero", "aria-labelledby": "hero-h" }, h("div", { class: "lp-hero-in" },
       h("div", { class: "lp-copy" },
-        h("span", { class: "lp-kicker" }, icon("crown"), "Welcome to RoShop StoreFront"),
+        h("span", { class: "lp-kicker" }, icon("bolt"), "Welcome to RoShop"),
         h("h1", { id: "hero-h" }, "Your One Stop Shop for ", h("span", { class: "lp-accent" }, "Roblox")),
-        h("p", { class: "lead" }, "Compare independent shops for Robux via Plus and In-Game Gifting, each with its own profile, prices and a visible record of completed orders."),
+        h("p", { class: "lead" }, "Get premium items, gamepasses and more with a safe, reliable and seamless experience."),
         h("div", { class: "hero-actions" },
-          h("a", { class: "button lg", href: "#shops", onclick: e => { e.preventDefault(); toShops(); } }, "Browse Shops →"),
-          h("a", { class: "button ghost lg", href: "/premium" }, icon("crown"), "Get Premium →")),
+          h("a", { class: "button lg", href: "#shops", onclick: e => { e.preventDefault(); toShops(); } }, icon("bag"), "Browse Shops →"),
+          h("a", { class: "button ghost lg", href: "/premium" }, icon("crown"), "Get Premium +")),
         stats),
-      h("div", { class: "lp-art", "aria-hidden": "true" },
-        h("span", { class: "lp-art-glow" }), logoImg,
-        h("span", { class: "lp-float f1" }, icon("bag", "lp-i lg")), h("span", { class: "lp-float f2" }, icon("crown", "lp-i lg")),
-        h("span", { class: "lp-float f3" }, icon("gift", "lp-i lg")), h("span", { class: "lp-float f4" }, icon("star", "lp-i lg")),
-        h("span", { class: "lp-tag" }, icon("star"), "Shop · Play · Enjoy")))),
-    h("ul", { class: "lp-trust", "aria-label": "Why RoShop StoreFront" },
-      trust("shield", "Secure & Reliable", "Verified badges and visible order records"),
-      trust("bolt", "Fast Ordering", "Cart, checkout and order tracking in one place"),
-      trust("crown", "RoShop Premium", "Unlock custom branding for your shop"),
-      trust("headset", "Dedicated Support", "Help assistant and order support")),
-    h("section", { class: "section lp-section", id: "categories", "aria-labelledby": "cats-h" },
-      h("div", { class: "lp-head" }, h("div", { class: "lp-head-main" }, h("span", { class: "lp-hico" }, icon("grid", "lp-i lg")), h("div", {}, h("h2", { id: "cats-h", tabindex: "-1" }, "Shop Categories"), h("p", { class: "muted" }, "Find exactly what you need, faster."))),
-        h("button", { class: "button ghost", type: "button", onclick: () => { category = ""; drawChips(); load(true); toShops(); } }, "View All Categories →")),
-      h("div", { class: "lp-cats" },
-        offer(CATS[0], "robux", "bag", "Compare shops that sell Robux via Plus, each with its own prices and order history."),
-        offer(CATS[1], "gift", "gift", "Shops that send gifts to you inside the game. Check each listing before you order."))),
-    topSection,
-    h("section", { class: "section lp-section", id: "shops", "aria-labelledby": "shops-h" }, h("div", { class: "row between" }, heading, refreshBtn),
-      h("div", { class: "lp-filterbox" }, h("div", { class: "filters" }, search,
-        h("div", { class: "lp-fgroup" }, h("span", { class: "lp-flabel" }, "Offering"), chips),
-        h("div", { class: "lp-fgroup" }, h("span", { class: "lp-flabel" }, "Show only"), flags))),
+      h("div", { class: "lp-art", "aria-hidden": "true" }, h("span", { class: "lp-art-glow" }), logoImg))),
+    h("ul", { class: "lp-trust", "aria-label": "Why RoShop" },
+      trust("shield", "Secure & Reliable", "Your account and data are always protected."),
+      trust("bolt", "Fast Delivery", "Get your items quickly and hassle-free."),
+      trust("headset", "Dedicated Support", "We’re here to help, anytime.")),
+    h("section", { class: "section lp-section", id: "shops", "aria-labelledby": "shops-h" },
+      h("div", { class: "lp-head" }, h("div", { class: "lp-head-main" }, h("span", { class: "lp-hico" }, icon("bag", "lp-i lg")), heading),
+        h("div", { class: "row" }, refreshBtn, viewAll)),
+      h("div", { class: "lp-filterbox" }, h("div", { class: "filters" }, search, chips)),
       grid, status, h("div", { class: "row" }, more)),
-    h("section", { class: "lp-premium", "aria-labelledby": "prem-h" },
-      h("span", { class: "lp-pico" }, icon("crown", "lp-i xl")),
-      h("div", {}, h("h2", { id: "prem-h" }, "Upgrade to RoShop Premium"), h("p", {}, "Premium shops get a Premium badge, a custom logo and banner, and unlimited loyalty tiers.")),
-      h("a", { class: "button lg", href: "/premium" }, "Get Premium →")),
-    h("section", { class: "section lp-section", id: "how", "aria-labelledby": "how-h" }, h("h2", { id: "how-h", tabindex: "-1" }, "How ordering works"),
-      h("div", { class: "steps-wrap" }, h("ol", { class: "steps" },
-        h("li", {}, h("div", {}, h("b", {}, "Choose an offering"), h("span", {}, "Pick Robux via Plus or In-Game Gifting."))),
-        h("li", {}, h("div", {}, h("b", {}, "Compare shops"), h("span", {}, "Check each shop’s profile, badges and completed orders, then add listings to your cart."))),
-        h("li", {}, h("div", {}, h("b", {}, "Order and pay"), h("span", {}, "Follow the shop’s payment instructions, then follow your order under My orders.")))))),
     sell && h("section", { class: "band section", "aria-labelledby": "sell-h" }, h("div", {}, h("h2", { id: "sell-h" }, "Run a shop?"), h("p", {}, "Apply to sell Robux via Plus or In-Game Gifting. Every application is reviewed before a shop goes public.")),
       h("a", { class: "button", href: "/apply" }, "Apply to sell")));
-  // Section links live in the sticky header (#subnav) while the landing page is showing; state.render empties it on every navigation.
-  const jump = (text, id, fn) => h("a", { href: "#" + id, onclick: e => { e.preventDefault(); fn(); } }, text);
-  setChildren("#subnav", [
-    jump("Categories", "categories", () => scrollToEl(document.getElementById("cats-h"))),
-    jump("Shops", "shops", toShops),
-    jump("High-rated", "top-shops", () => scrollToEl(document.getElementById(topSection.hidden ? "shops-h" : "top-h"))),
-    jump("How it works", "how", () => scrollToEl(document.getElementById("how-h")))], { optional: true });
   if (state.pendingShops) { state.pendingShops = false; requestAnimationFrame(() => toShops()); }   // arrived from the header's Shop pill
   /* ---- cache-first data (stale-while-revalidate, no polling) ----
      1. Paint the cached public snapshot from IndexedDB immediately (first visit: calm in-place loading state).
@@ -285,21 +252,14 @@ async function home() {
   let cachedSig = null, painted = false, checking = false;
   const defaultView = () => !q && !category && sort === "popular" && !flagged();
   const paintStats = st => { stats.textContent = `${st.shops} open shop${st.shops === 1 ? "" : "s"} · ${st.completedOrders} completed order${st.completedOrders === 1 ? "" : "s"}`; };
-  // High-Rated Shops: the marketplace has no star ratings yet, so reputation is the completed-order record the API already returns.
-  // Top four shops with at least one completed order; if there are none yet the shelf explains that instead of showing zero-order shops as "high rated".
-  const paintTop = list => {
-    const top = list.filter(s => s.completedOrders > 0).slice(0, 4);
-    topGrid.replaceChildren(...(top.length ? top.map((s, i) => { const c = shopCard(s); c.prepend(h("span", { class: "lp-rank" }, "#" + (i + 1))); return c; }) : [empty("No completed orders yet.", "High-rated shops appear here once shops start completing orders.")]));
-    topSection.hidden = false;
-  };
   const paintGrid = d => {
     token++; page = 1; // any older in-flight search response is now stale
     grid.replaceChildren(...d.shops.map(shopCard)); status.replaceChildren(); more.hidden = !d.hasMore;
     if (!d.shops.length) status.replaceChildren(empty("No shops are open yet.", "Check back soon."));
   };
-  // Stats and the High-Rated shelf always follow fresh data; the directory grid is only redrawn while the person is on the default view
+  // Stats always follow fresh data; the directory grid is only redrawn while the person is on the default view
   // and has not loaded further pages, so a background update never disturbs a search, a filter or a "Show more" in progress.
-  const apply = d => { paintStats(d.stats); paintTop(d.shops); if (defaultView() && page === 1) paintGrid(d); painted = true; };
+  const apply = d => { paintStats(d.stats); if (defaultView() && page === 1) paintGrid(d); painted = true; };
   const fetchSnapshot = async () => {
     const [st, r] = await Promise.all([api("/api/marketplace/stats"), api("/api/marketplace/shops?sort=popular&page=1")]);
     return { stats: { shops: st.shops, completedOrders: st.completedOrders }, shops: r.shops, hasMore: !!r.hasMore };
