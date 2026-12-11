@@ -1210,4 +1210,8 @@ li.sh-pill{box-shadow:none}
   .more-wrap{flex:none}.more-wrap .more-btn{width:auto}
   .more-pop{left:0;right:auto}
 }
+.pillnav>a.apply-pill{flex:1.35 1 0;border-color:color-mix(in srgb,var(--accent) 45%,transparent);color:var(--accent-strong)}
+.pillnav>a.apply-pill:hover{color:var(--strong)}
+@container topbar (max-width:27.99rem){.pillnav>a.apply-pill{font-size:var(--fs-meta)}}
+@container topbar (min-width:40rem){.pillnav>a.apply-pill{flex:none}}
 @media (prefers-reduced-motion:reduce){.pillnav .chev{transition:none}}

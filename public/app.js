@@ -217,7 +217,6 @@ async function home() {
     h("select", { "aria-label": "Sort shops", onchange: e => { sort = e.target.value; load(true); } }, h("option", { value: "popular" }, "Most Completed Sales"), h("option", { value: "new" }, "Newest")),
     h("button", { class: "button", type: "submit" }, "Search"));
   const trust = (ico, title, text) => h("li", {}, h("span", { class: "lp-ti" }, icon(ico, "lp-i lg")), h("div", {}, h("b", {}, title), h("span", {}, text)));
-  const sell = !state.me || state.me.role !== "platform_owner";
   const logoImg = h("img", { class: "lp-art-logo", src: "/roshop-logo.png", alt: "", loading: "eager", decoding: "async" });
   logoImg.addEventListener("error", () => logoImg.remove());
   const viewAll = h("button", { class: "button ghost", type: "button", onclick: () => { q = ""; search.q.value = ""; category = ""; bestOnly = verifiedOnly = trustedOnly = false; sort = "popular"; search.querySelector("select").value = "popular"; drawChips(); load(true); toShops(); } }, "View All Shops →");
@@ -240,9 +239,7 @@ async function home() {
       h("div", { class: "lp-head" }, h("div", { class: "lp-head-main" }, h("span", { class: "lp-hico" }, icon("bag", "lp-i lg")), heading),
         h("div", { class: "row" }, refreshBtn, viewAll)),
       h("div", { class: "lp-filterbox" }, h("div", { class: "filters" }, search, chips)),
-      grid, status, h("div", { class: "row" }, more)),
-    sell && h("section", { class: "band section", "aria-labelledby": "sell-h" }, h("div", {}, h("h2", { id: "sell-h" }, "Run a shop?"), h("p", {}, "Apply to sell Robux via Plus or In-Game Gifting. Every application is reviewed before a shop goes public.")),
-      h("a", { class: "button", href: "/apply" }, "Apply to sell")));
+      grid, status, h("div", { class: "row" }, more)));
   if (state.pendingShops) { state.pendingShops = false; requestAnimationFrame(() => toShops()); }   // arrived from the header's Shop pill
   /* ---- cache-first data (stale-while-revalidate, no polling) ----
      1. Paint the cached public snapshot from IndexedDB immediately (first visit: calm in-place loading state).

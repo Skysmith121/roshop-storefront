@@ -108,5 +108,6 @@ export function buildPillNav({ me, path, cartCount, staff, onShop }) {
     pill("/", "home", "Home", path === "/"),
     pill("/", "shop", "Shop", /^\/(?:shop|profile)\//.test(path), { onclick: onShop }),
     pill("/help", "headset", "Support", current(path, "/help")),
-    h("div", { class: "more-wrap" }, btn, pop)];
+    h("div", { class: "more-wrap" }, btn, pop),
+    me?.role !== "platform_owner" && pill("/apply", "badge", "Apply to Sell", current(path, "/apply"), { class: "apply-pill" })].filter(Boolean);
 }
