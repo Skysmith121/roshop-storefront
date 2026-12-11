@@ -4,7 +4,7 @@
 import { h } from "../../core.js";
 
 export class Cancelled extends Error {}
-const ALLOWED = [/^\/api\/(applications|reports|support|track|premium\/(info|requests)|orders\/(mine|[^/]+\/(status|items))|shops\/mine|marketplace\/(shops|stats)|auth\/me)/];
+const ALLOWED = [/^\/api\/(applications|reports|support|track|support-live\/status|premium\/(info|requests)|orders\/(mine|[^/]+\/(status|items))|shops\/mine|marketplace\/(shops|stats)|auth\/me)/];
 
 export const norm = t => String(t).toLowerCase().replace(/[^a-z0-9\s]/g, " ").replace(/\s+/g, " ").trim();
 export function score(text, words) { const t = " " + norm(text) + " "; return words.reduce((a, w) => a + (t.includes(" " + w + " ") || (w.length > 4 && t.includes(w)) ? 1 : 0), 0); }
@@ -87,5 +87,5 @@ export function createAssistant(modules, env) {
   const root = h("div", { class: "assistant stack" }, log, chips, form);
   say("Hi! I'm the StoreFront assistant — a built-in helper, not an AI model. I can guide you through applications, orders, payments, Premium, reports and more. I can't approve anything or act as staff; the platform decides that.");
   showMenu();
-  return { root, ctx, runModule, setOnNavigate: f => { onNavigate = f; }, focus: () => input.focus() };
+  return { root, ctx, runModule, submit, setOnNavigate: f => { onNavigate = f; }, focus: () => input.focus() };
 }
