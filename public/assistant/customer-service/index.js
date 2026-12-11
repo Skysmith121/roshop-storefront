@@ -14,8 +14,12 @@ export const FAQ = [
 ];
 export function faqAnswer(text) { let best = null, top = 0; for (const f of FAQ) { const s = score(text, f.keys); if (s > top) { top = s; best = f; } } return best; }
 
-async function contact(ctx) {
+/** The existing support request (ticket) flow; also used by Human Support when the team is away. */
+export async function contact(ctx) {
   await ctx.needLogin();
+  // Respect "Allow Support Requests While Away" before asking for details (the server enforces it too).
+  const st = await ctx.api("/api/support-live/status").catch(() => null);
+  if (st && st.requestsAllowed === false) return ctx.say("Support requests are paused while our team is away. " + (st.awayMessage || "Please check back later."));
   const subject = await ctx.ask("What is your question about? (a short title)", { validate: v => v.length >= 3 && v.length <= 100 ? { v } : { err: "Please use 3-100 characters." } });
   const message = await ctx.ask("Tell us the details, including any reference numbers.", { long: true, validate: v => v.length >= 10 && v.length <= 1500 ? { v } : { err: "Please write at least 10 characters." } });
   if (!await ctx.confirm("Send this to the platform support team?", "Send", "Cancel")) return ctx.say("Okay, nothing was sent.");
