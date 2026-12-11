@@ -774,6 +774,15 @@ html.qr-lock,html.qr-lock body{overflow:hidden}
 .rbx-name{font-weight:700;color:var(--strong);overflow-wrap:anywhere}
 .rbx-form{display:grid;gap:.75rem;margin:0}
 .rbx-form .button[type=submit]{justify-self:start}
+.rbx-suggest:empty{display:none}.rbx-suggest{display:grid;gap:.6rem}
+.rbx-suggest-title{margin:0;color:var(--strong);font-weight:700}
+.rbx-suggest-list{display:grid;gap:.55rem}
+.rbx-sugg{display:flex;align-items:center;gap:.8rem;width:100%;min-height:3.5rem;padding:.55rem .8rem;border:1px solid var(--line);border-radius:var(--r);background:var(--surface);color:var(--text);font:inherit;text-align:left;cursor:pointer}
+.rbx-sugg:hover,.rbx-sugg:focus-visible{border-color:var(--accent);background:var(--surface-2)}
+.rbx-sugg-text{display:grid;min-width:0;flex:1}.rbx-sugg-text b{color:var(--strong);overflow-wrap:anywhere}
+.rbx-sugg-go{flex:none;padding:.2rem .75rem;border-radius:var(--pill);background:var(--accent);color:var(--on-accent);font-weight:700;font-size:var(--fs-meta)}
+.rbx-avatar{flex:none;width:2.5rem;height:2.5rem;border-radius:50%;object-fit:cover}
+.rbx-avatar-empty{display:grid;place-items:center;background:var(--surface-2)}
 .rbx-actions{display:flex;flex-wrap:wrap;gap:.6rem;align-items:center;padding-top:.25rem;border-top:1px solid var(--line-soft)}
 @media(max-width:39.99rem){.rbx-form .button[type=submit]{justify-self:stretch}}
 
