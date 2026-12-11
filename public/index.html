@@ -30,10 +30,12 @@
       </form>
       <div class="top-actions">
         <div class="a11y" id="a11y"></div>
-        <button id="menu-btn" class="menu-btn" aria-expanded="false" aria-controls="nav">Menu</button>
+        <a id="bell-btn" class="bell-btn" href="/notifications" aria-label="Notifications" hidden></a>
+        <button id="menu-btn" class="menu-btn acct" type="button" aria-expanded="false" aria-controls="nav" aria-haspopup="true">Menu</button>
       </div>
       <nav id="nav" aria-label="Main"></nav>
     </div>
+    <nav id="pillnav" class="pillnav" aria-label="Primary"></nav>
     <nav id="subnav" class="subnav" aria-label="Page sections"></nav>
   </header>
   <main id="app" tabindex="-1"><div class="loading"><span class="spinner"></span> Loading…</div></main>

@@ -17,6 +17,7 @@ import { legalPage } from "./legal.js";
 import { robloxUsernamePanel } from "./roblox-username.js";
 import { loadShopServices } from "./services-shop.js";
 import { orderSessionPage, stopOrderSession } from "./order-session.js";
+import { buildAccountMenu, buildAccountPill, buildBell, buildPillNav } from "./nav.js";
 
 const app = document.querySelector("#app");
 // Single source of truth for offerings: the same list the application assistant uses (Robux via Plus, In-Game Gifting).
@@ -42,28 +43,29 @@ window.addEventListener("resize", queueDock);
 const dockObserver = typeof ResizeObserver === "function" ? new ResizeObserver(syncDock) : null;
 
 /* ---------- nav ---------- */
+/* Header: brand, search, bell and account pill in the top bar; Home / Shop / Support / More in the pill bar; the account dropdown (#nav) groups
+   Customer data, then Shop / Marketplace, then Miscellaneous with Log Out last. The builders live in nav.js. */
+const logout = async () => { await api("/api/auth/logout", { method: "POST", body: {} }); state.me = null; state.staff = null; go("/"); };
+// "Shop" jumps to the shop directory: on the landing page it scrolls there, from anywhere else it opens the landing page and then scrolls (see home()).
+const goShop = e => {
+  e.preventDefault();
+  if (location.pathname === "/") { document.querySelector('#subnav a[href="#shops"]')?.click(); return; }
+  state.pendingShops = true; go("/");
+};
 function renderNav() {
-  const nav = document.querySelector("#nav"), me = state.me, path = location.pathname;
-  // Each label sits in its own span so a long username can be shortened with an ellipsis instead of widening the bar.
-  const link = (href, text, title) => h("a", { href, title, "aria-current": path === href || (href !== "/" && path.startsWith(href)) ? "page" : null }, h("span", { class: "nav-label" }, text));
-  const items = nodesOnly([link("/", "Marketplace"),
-    me && me.role !== "platform_owner" && link("/dashboard", me.role === "shop_owner" ? "My shops" : "Sell on StoreFront"),
-    !me && link("/apply", "Sell on StoreFront"),
-    me && !!(state.staff?.active || state.staff?.invited) && link("/staff", state.staff.invited ? `Staff (${state.staff.invited} new)` : "Staff"),
-    me && link("/orders", "My orders"),
-    me && link("/notifications", state.unread ? `Notifications (${state.unread})` : "Notifications"),
-    link("/cart", cart.count() ? `Cart (${cart.count()})` : "Cart"),
-    link("/help", "Help"),
-    me?.role === "platform_owner" && link("/owner", "Owner panel"),
-    me ? link("/account", me.username, me.username) : link("/login", "Log in"),
-    !me && h("a", { href: "/register", class: "cta" }, h("span", { class: "nav-label" }, "Sign up"))]);
-  nav.replaceChildren(...items);
-  // How many links are showing decides how wide the header must be before they sit in one row (see .top-in[data-nav] in styles.css);
-  // below that width they stay in the Menu drawer.
-  nav.parentElement.dataset.nav = items.length <= 6 ? "s" : items.length === 7 ? "m" : "l";
-  nav.classList.remove("open"); document.querySelector("#menu-btn").setAttribute("aria-expanded", "false");
+  const me = state.me, ctx = { me, path: location.pathname, unread: state.unread || 0, cartCount: cart.count(), staff: state.staff, onLogout: logout, onShop: goShop };
+  document.querySelector("#nav").replaceChildren(...buildAccountMenu(ctx));
+  document.querySelector("#nav").classList.remove("open");
+  const btn = document.querySelector("#menu-btn");
+  btn.replaceChildren(...buildAccountPill(ctx)); btn.setAttribute("aria-expanded", "false");
+  btn.setAttribute("aria-label", me ? `Account menu for ${me.username}` : "Menu");
+  const bell = document.querySelector("#bell-btn");
+  bell.hidden = !me; bell.replaceChildren(...buildBell(ctx));
+  bell.setAttribute("aria-label", ctx.unread ? `Notifications, ${ctx.unread} unread` : "Notifications");
+  document.querySelector("#pillnav").replaceChildren(...buildPillNav(ctx));
 }
-document.querySelector("#menu-btn").addEventListener("click", e => { const open = document.querySelector("#nav").classList.toggle("open"); e.currentTarget.setAttribute("aria-expanded", String(open)); });
+const closeMore = () => { const pop = document.querySelector("#more-pop"); if (!pop || pop.hidden) return; pop.hidden = true; document.querySelector(".more-btn")?.setAttribute("aria-expanded", "false"); };
+document.querySelector("#menu-btn").addEventListener("click", e => { closeMore(); const open = document.querySelector("#nav").classList.toggle("open"); e.currentTarget.setAttribute("aria-expanded", String(open)); });
 /* Top-bar search: sends the words to the marketplace, which searches shops by name and description (same search box as on the landing page). */
 const topSearch = document.querySelector("#top-search");
 topSearch?.addEventListener("submit", e => {
@@ -72,10 +74,17 @@ topSearch?.addEventListener("submit", e => {
   topSearch.elements.q.blur();
   go(v ? "/?q=" + encodeURIComponent(v) : "/");
 });
-/* The Menu drawer also closes on Escape and when the page behind it is tapped. */
-const closeMenu = (refocus = false) => { const nav = document.querySelector("#nav"), btn = document.querySelector("#menu-btn"); if (!nav.classList.contains("open")) return; nav.classList.remove("open"); btn.setAttribute("aria-expanded", "false"); if (refocus) btn.focus(); };
+/* Both menus (account dropdown, More) close on Escape, when the page behind them is tapped, and when a link inside them is chosen. */
+const closeMenu = (refocus = false) => {
+  closeMore();
+  const nav = document.querySelector("#nav"), btn = document.querySelector("#menu-btn"); if (!nav.classList.contains("open")) return;
+  nav.classList.remove("open"); btn.setAttribute("aria-expanded", "false"); if (refocus) btn.focus();
+};
 document.addEventListener("keydown", e => { if (e.key === "Escape") closeMenu(true); });
-document.addEventListener("click", e => { if (!e.target.closest("#nav, #menu-btn")) closeMenu(); });
+document.addEventListener("click", e => {
+  if (e.target.closest("#nav a, .more-pop a")) { closeMenu(); return; }
+  if (!e.target.closest("#nav, #menu-btn, .more-wrap")) closeMenu();
+});
 document.addEventListener("click", e => {
   const a = e.target.closest("a"); if (!a || e.defaultPrevented || e.button || e.metaKey || e.ctrlKey || e.shiftKey || a.target) return;
   const u = new URL(a.href, location.href);
@@ -266,6 +275,7 @@ async function home() {
     jump("Shops", "shops", toShops),
     jump("High-rated", "top-shops", () => scrollToEl(document.getElementById(topSection.hidden ? "shops-h" : "top-h"))),
     jump("How it works", "how", () => scrollToEl(document.getElementById("how-h")))], { optional: true });
+  if (state.pendingShops) { state.pendingShops = false; requestAnimationFrame(() => toShops()); }   // arrived from the header's Shop pill
   /* ---- cache-first data (stale-while-revalidate, no polling) ----
      1. Paint the cached public snapshot from IndexedDB immediately (first visit: calm in-place loading state).
      2. One check against the API: stats + first page of shops. Only when the result differs from the cache is IndexedDB rewritten and the page redrawn.
