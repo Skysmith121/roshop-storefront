@@ -179,19 +179,22 @@ export async function reviewReport(request: Request, env: Env, user: AuthUser, r
   await audit(env, user.id, "report.review", "report", reportId, "success", { status: b.status });
   return json({ ok: true });
 }
-export async function listSupport(env: Env) {
+export async function listSupport(env: Env, kinds: string[] | null = null) {
+  if (kinds && !kinds.length) return json({ requests: [] });
   const rows = await env.DB.prepare(`SELECT q.id,q.reference,q.kind,q.subject,q.message,q.status,q.staff_note,q.created_at,u.username,o.reference AS order_reference,s.name AS shop_name
     FROM support_requests q JOIN accounts u ON u.id=q.account_id LEFT JOIN orders o ON o.id=q.order_id LEFT JOIN shops s ON s.id=q.shop_id
-    ORDER BY CASE q.status WHEN 'open' THEN 0 WHEN 'in_review' THEN 1 ELSE 2 END, q.created_at DESC LIMIT 200`).all();
+    ${kinds ? `WHERE q.kind IN (${kinds.map(() => "?").join(",")})` : ""}
+    ORDER BY CASE q.status WHEN 'open' THEN 0 WHEN 'in_review' THEN 1 ELSE 2 END, q.created_at DESC LIMIT 200`).bind(...(kinds ?? [])).all();
   return json({ requests: rows.results });
 }
-export async function respondSupport(request: Request, env: Env, user: AuthUser, supportId: string) {
+export async function respondSupport(request: Request, env: Env, user: AuthUser, supportId: string, kinds: string[] | null = null) {
+  if (kinds && !kinds.length) return error("Request not found.", 404);
   const b = await readJson(request);
   const note = b?.note ? cleanText(b.note, 0, 1000) : "";
   if (!["in_review", "resolved", "closed"].includes(b?.status) || note === null) return error("Invalid request.");
-  const r = await env.DB.prepare("UPDATE support_requests SET status=?,staff_note=?,updated_at=datetime('now') WHERE id=?").bind(b.status, note, supportId).run();
+  const r = await env.DB.prepare(`UPDATE support_requests SET status=?,staff_note=?,updated_at=datetime('now') WHERE id=?${kinds ? ` AND kind IN (${kinds.map(() => "?").join(",")})` : ""}`).bind(b.status, note, supportId, ...(kinds ?? [])).run();
   if (!r.meta.changes) return error("Request not found.", 404);
-  await audit(env, user.id, "support.respond", "support_request", supportId, "success", { status: b.status });
+  await audit(env, user.id, "support.respond", "support_request", supportId, "success", kinds ? { status: b.status, staff: 1 } : { status: b.status });
   return json({ ok: true });
 }
 export async function r2Status(env: Env) {

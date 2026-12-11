@@ -1,5 +1,6 @@
 import type { AuthUser, Env } from "./types";
 import { json, error, id, readJson, cleanText, audit, rateLimit, assertSameOrigin, digest } from "./security";
+import { hasPlatformPermission, platformAccess } from "./platform-staff";
 
 /**
  * Human support: live, text-only, ephemeral chat between a signed-in customer and a support agent (Platform Owner for now).
@@ -125,7 +126,8 @@ async function saveSettings(request: Request, env: Env, user: AuthUser): Promise
 const SESSION_RE = /^lcs_[a-f0-9]{32}$/;
 const roomStub = (env: Env, sid: string) => env.ORDER_SESSION!.get(env.ORDER_SESSION!.idFromName("support:" + sid));
 const queueStub = (env: Env) => env.ORDER_SESSION!.get(env.ORDER_SESSION!.idFromName("support:queue"));
-const isAgent = (u: AuthUser) => u.role === "platform_owner";
+/** Agents are the Platform Owner and active Customer Support staff (live_support permission), checked against D1 on every call. */
+const isAgent = async (env: Env, u: AuthUser) => u.role === "platform_owner" || !!(await platformAccess(env, u))?.perms.has("live_support");
 async function agentLabel(u: AuthUser) { return "Agent " + (await digest("agent:" + u.id)).replace(/[^A-Za-z0-9]/g, "").slice(0, 4).toUpperCase(); }
 
 /** /api/support-live/* (customers) and /api/admin/support-live/*, /api/admin/support-settings (agents). Returns null for any other path. */
@@ -138,8 +140,9 @@ export async function handleSupportLiveRoute(request: Request, env: Env, user: A
     return error("Not found.", 404);
   }
   if (a === "admin" && (b === "support-live" || b === "support-settings")) {
-    if (!isAgent(user)) return error("Not found.", 404);
+    if (!await isAgent(env, user)) return error("Not found.", 404);
     if (b === "support-settings" && n === 3) {
+      if (user.role !== "platform_owner") return error("Not found.", 404);   // schedule and availability are Platform Owner settings
       if (method === "GET") return getSettings(env);
       if (method === "PUT") return saveSettings(request, env, user);
       return error("Method not allowed.", 405);
@@ -314,6 +317,7 @@ export async function supportMessage(ctx: DurableObjectState, env: Env, ws: WebS
   const meta = await ctx.storage.get<RoomMeta>(META);
   if (!meta) { sendTo(ws, { t: "ended", reason: "gone", text: "This chat has ended." }); ws.close(CLOSE_CHAT_ENDED, "gone"); return; }
   if (a.role === "agent" && meta.agentId !== a.account) { ws.close(CLOSE_CHAT_ENDED, "taken"); return; }
+  if (a.role === "agent" && !(await agentStillAllowed(env, a.account))) return releaseAgent(ctx, env, meta, ws);   // access disabled or removed while chatting
   if (msg?.t === "end") return endRoom(ctx, env, a.role === "agent" ? "agent_ended" : "customer_ended");
   if (msg?.t !== "msg") return;
   const cid = typeof msg.cid === "string" ? msg.cid.slice(0, 24) : "";
@@ -348,6 +352,20 @@ export async function supportClose(ctx: DurableObjectState, env: Env, ws: WebSoc
   const rest = openOf(ctx).filter(s => s !== ws), p = JSON.stringify({ t: "presence", customer: rest.some(s => (s.deserializeAttachment() as SupAttachment)?.role === "customer"), agent: rest.some(s => (s.deserializeAttachment() as SupAttachment)?.role === "agent") });
   for (const s of rest) { try { s.send(p); } catch { /* gone */ } }
   await schedule(ctx, meta);
+}
+
+/** The Platform Owner or a Customer Support agent whose access is still active. */
+async function agentStillAllowed(env: Env, accountId: string) { return hasPlatformPermission(env, accountId, "live_support"); }
+/** Access was revoked mid-chat: the agent is disconnected and the customer goes back into the queue (nothing is kept). */
+async function releaseAgent(ctx: DurableObjectState, env: Env, m: RoomMeta, ws: WebSocket) {
+  try { sendTo(ws, { t: "ended", reason: "revoked", text: "Your support access is no longer active." }); ws.close(CLOSE_CHAT_ENDED, "revoked"); } catch { /* already closed */ }
+  const now = Date.now();
+  m.status = "waiting"; m.agentId = null; m.agentLabel = null; m.agentGoneAt = null; m.waitingSince = now; m.lastActivity = now;
+  await ctx.storage.put(META, m);
+  broadcast(ctx, { t: "notice", kind: "requeued", text: "The agent was disconnected. You're back in the queue for the next available agent." }, "customer");
+  broadcastState(ctx, m);
+  await toQueue(env, "/support/queue/put", queueEntry(m));
+  await schedule(ctx, m);
 }
 
 /** One alarm covers every timeout: no agent, idle, hard limit, a side that disconnected and never came back. */

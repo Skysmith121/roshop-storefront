@@ -4,6 +4,7 @@ import { json, error, id, rateLimit, activeBucket, assertSameOrigin } from "./se
 import { hasPermission } from "./staff";
 import { qrInfo } from "./paymentQr";
 import { loadOrder, viewerRole, type OrderRole } from "./roblox-gifting/order-access";
+import { supportFetch, supportMessage, supportClose, supportAlarm, isSupportAttachment, isSupportRoom } from "./support-live";
 
 /**
  * Dedicated order session (buyer + shop), live through one Durable Object per order (idFromName(orderId)).
@@ -187,6 +188,7 @@ export class OrderSession extends DurableObject<Env> {
 
   async fetch(request: Request): Promise<Response> {
     const url = new URL(request.url), orderId = request.headers.get("x-order-id") || "";
+    if (url.pathname.startsWith("/support/")) return supportFetch(this.ctx, this.env, request);   // live support rooms: names "support:<id>" and "support:queue"
     if (!ORDER_ID_RE.test(orderId)) return new Response("Bad request", { status: 400 });
     const meta = await this.ctx.storage.get<Meta>("meta");
     if (meta && (meta.orderId !== orderId)) return new Response("Bad request", { status: 400 });
@@ -271,6 +273,7 @@ export class OrderSession extends DurableObject<Env> {
   }
 
   async webSocketMessage(ws: WebSocket, message: string | ArrayBuffer): Promise<void> {
+    if (isSupportAttachment(ws.deserializeAttachment())) return supportMessage(this.ctx, this.env, ws, message);
     if (typeof message !== "string" || message.length > FRAME_MAX) return;
     let msg: any; try { msg = JSON.parse(message); } catch { return; }
     if (!msg || msg.t !== "chat") return;
@@ -291,10 +294,12 @@ export class OrderSession extends DurableObject<Env> {
   }
 
   async webSocketClose(ws: WebSocket, code: number, _reason: string, _wasClean: boolean): Promise<void> {
+    if (isSupportAttachment(ws.deserializeAttachment())) return supportClose(this.ctx, this.env, ws, code);
     try { ws.close(code === 1005 || code === 1006 ? 1000 : code, "Bye"); } catch { /* already closed */ }
     await this.afterLeave(ws);
   }
   async webSocketError(ws: WebSocket): Promise<void> {
+    if (isSupportAttachment(ws.deserializeAttachment())) return supportClose(this.ctx, this.env, ws, 1011);
     try { ws.close(1011, "Error"); } catch { /* already closed */ }
     await this.afterLeave(ws);
   }
@@ -307,7 +312,7 @@ export class OrderSession extends DurableObject<Env> {
     for (const ws of rest) { try { ws.send(s); } catch { /* gone */ } }
   }
 
-  async alarm(): Promise<void> { await this.expire(); }
+  async alarm(): Promise<void> { if (await isSupportRoom(this.ctx)) return supportAlarm(this.ctx, this.env); await this.expire(); }
 
   /** 1-hour end of a live session: delivery proofs leave R2 and D1, viewers are told and disconnected, and the object keeps nothing. */
   private async expire() {

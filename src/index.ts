@@ -14,6 +14,8 @@ import * as Notifications from "./notifications";
 import * as Admin from "./admin";
 import * as Support from "./support";
 import * as Staff from "./staff";
+import * as PlatformStaff from "./platform-staff";
+import { handleSupportLiveRoute, publicStatus } from "./support-live";
 import * as Promos from "./promos";
 import * as Announcement from "./announcement";
 import * as PaymentQr from "./paymentQr";
@@ -60,9 +62,11 @@ async function route(request: Request, env: Env): Promise<Response> {
     return json({ configured: !!env.BOOTSTRAP_SECRET, ownerExists: (n?.n ?? 0) > 0 });
   }
 
+  if (method === "GET" && a === "support-live" && b === "status" && seg.length === 3) return publicStatus(env);   // public: only online / away text and whether requests are allowed
+
   /* ---- authenticated ---- */
   const user = await requireUser(request, env);
-  if (method === "GET" && a === "auth" && b === "me") return user ? json({ user, staff: await Staff.counts(env, user) }) : error("Authentication required.", 401);
+  if (method === "GET" && a === "auth" && b === "me") return user ? json({ user, staff: await Staff.counts(env, user), platformStaff: await PlatformStaff.publicAccess(env, user) }) : error("Authentication required.", 401);
   if (!user) return error("Authentication required.", 401);
   if (method !== "GET" && !assertSameOrigin(request)) return error("Invalid request origin.", 403);
   return authed(request, env, user, method, seg);
@@ -71,6 +75,9 @@ async function route(request: Request, env: Env): Promise<Response> {
 async function authed(request: Request, env: Env, user: AuthUser, method: string, seg: string[]): Promise<Response> {
   const [, a, b, c, d, e] = seg, n = seg.length;
   const is = (m: string, ...parts: (string | null)[]) => method === m && n === parts.length + 1 && parts.every((p, i) => p === null || seg[i + 1] === p);
+
+  /* live human support: customers (own chat) and agents (Platform Owner or active Customer Support; checked inside) */
+  { const r = await handleSupportLiveRoute(request, env, user, method, seg); if (r) return r; }
 
   /* private Roblox username (own account only) */
   { const r = await handleCustomerRobloxRoute(request, env, user, method, seg); if (r) return r; }
@@ -186,8 +193,23 @@ async function authed(request: Request, env: Env, user: AuthUser, method: string
 
   /* platform owner only */
   if (a === "admin") {
-    if (user.role !== "platform_owner") return error("Not found.", 404);
     const url = new URL(request.url);
+    if (user.role !== "platform_owner") {
+      // Staff designations reach only their own endpoints; everything else (including staff management) stays Platform Owner only.
+      const needs = PlatformStaff.adminNeeds(method, seg), pa = needs === "owner" ? null : await PlatformStaff.platformAccess(env, user);
+      if (needs === "owner" || !pa || !needs.some(p => pa.perms.has(p))) return error("Not found.", 404);
+      if (is("GET", "admin", "reports")) return Admin.listReports(env);
+      if (is("POST", "admin", "reports", null, "review")) return Admin.reviewReport(request, env, user, c);
+      if (is("GET", "admin", "shops", null, "products")) return Admin.shopProducts(env, c);
+      if (is("POST", "admin", "products", null, "moderate")) return Admin.moderateProduct(request, env, user, c);
+      if (is("GET", "admin", "support")) return Admin.listSupport(env, PlatformStaff.supportKindsFor(pa));
+      if (is("POST", "admin", "support", null, "respond")) return Admin.respondSupport(request, env, user, c, PlatformStaff.supportKindsFor(pa));
+      return error("Not found.", 404);
+    }
+    if (is("GET", "admin", "staff")) return PlatformStaff.listPlatformStaff(env);
+    if (is("POST", "admin", "staff")) return PlatformStaff.addPlatformStaff(request, env, user);
+    if (is("PATCH", "admin", "staff", null)) return PlatformStaff.updatePlatformStaff(request, env, user, c);
+    if (is("DELETE", "admin", "staff", null)) return PlatformStaff.removePlatformStaff(env, user, c);
     if (is("GET", "admin", "overview")) return Admin.overview(env);
     if (is("GET", "admin", "users")) return Admin.listUsers(env, url);
     if (is("POST", "admin", "users", null, "status")) return Admin.setUserStatus(request, env, user, c);
