@@ -4,7 +4,8 @@ import { dashboardPage, ownerPage } from "./dashboard.js";
 import { staffPage } from "./staff.js";
 import { startAnnouncements } from "./announcement.js";
 import { notificationsPage } from "./notifications.js";
-import { cart, mountCheckout, buildGroup, cartPage } from "./checkout.js";
+import { cart, buildGroup, cartPage } from "./checkout.js";
+import { secureCheckoutPage } from "./secure-checkout.js";
 import { qrPanel, clearPayUi, prunePayUi } from "./qr.js";
 import { premiumPage, checkoutPage, premiumOrdersView, ordersSwitch } from "./premium.js";
 import { mountWidget, helpPage } from "./assistant/core/index.js";
@@ -89,7 +90,7 @@ state.refreshMe = async () => { await loadMe(); renderNav(); };
 
 /* ---------- router ---------- */
 const routes = [
-  [/^\/$/, home], [/^\/shop\/(RS[A-Z0-9]{10})$/, shopPage], [/^\/profile\/(.+)$/, profilePage],
+  [/^\/$/, home], [/^\/shop\/(RS[A-Z0-9]{10})$/, shopPage], [/^\/shop\/(RS[A-Z0-9]{10})\/secure_checkout$/, uid => secureCheckoutPage(show, uid)], [/^\/profile\/(.+)$/, profilePage],
   [/^\/login$/, loginPage], [/^\/register$/, registerPage], [/^\/recover$/, recoverPage], [/^\/account$/, accountPage],
   [/^\/apply(?:\/(APP-[A-Z0-9]+))?$/, applyPage], [/^\/orders$/, ordersPage], [/^\/orders\/(ord_[A-Za-z0-9]{8,64})$/, id => orderSessionPage(show, id)], [/^\/premium$/, () => premiumPage(show)], [/^\/premium\/checkout\/(pcs_[a-f0-9]{32})$/, sid => checkoutPage(show, sid)], [/^\/notifications$/, () => state.me ? notificationsPage(show) : needLogin()], [/^\/cart$/, () => cartPage(show)], [/^\/help$/, () => helpPage(show)], [/^\/setup$/, setupPage],
   // Documentation, Terms of Use and Privacy Policy (content in legal-docs.js, legal-terms.js, legal-privacy.js; the longer names are accepted too).
@@ -327,14 +328,13 @@ async function shopPage(uid) {
   const s = r.shop;
   document.title = `${s.name} — RoShop StoreFront`;
   // Robux via Plus and In-Game Gifting live beside the products: they keep their own selection and add to the same sticky bar (see services-shop.js).
-  let svc = { node: null, hasAny: false, count: () => 0, subtotalMinor: () => 0, isEstimate: () => false, hasSelection: () => false, mountPanels: () => {} };
-  try { svc = await loadShopServices({ uid, shopName: s.name, acceptingOrders: s.acceptingOrders, isOwner: !!r.isOwner, onChange: () => drawCart() }); } catch { /* the product shop still works without the services */ }
-  let reviewing = false, prodBox = null, prodSig = "";   // after "Review order" the checkout area stays live while the cart changes
+  let svc = { node: null, hasAny: false, count: () => 0, subtotalMinor: () => 0, isEstimate: () => false, hasSelection: () => false };
+  try { svc = await loadShopServices({ uid, acceptingOrders: s.acceptingOrders, isOwner: !!r.isOwner, onChange: () => drawCart() }); } catch { /* the product shop still works without the services */ }
   const byId = Object.fromEntries(r.products.map(p => [p.id, p]));
   const getItems = () => { const e = cart.get()[uid]; if (!e) return {}; for (const id of Object.keys(e.items)) if (!byId[id]) delete e.items[id]; return e.items; };
   let items = getItems();
   const persist = () => { const c = cart.get(); if (Object.keys(items).length) c[uid] = { shopId: r.shopId, name: s.name, items }; else delete c[uid]; cart.set(c); };
-  const cartBar = h("div", { class: "cart", hidden: true }), checkout = h("div", { class: "stack" });
+  const cartBar = h("div", { class: "cart", hidden: true });
   dockObserver?.observe(cartBar);
   const subtotal = () => Object.entries(items).reduce((a, [id, q]) => a + byId[id].priceMinor * q, 0) + svc.subtotalMinor(), count = () => Object.values(items).reduce((a, q) => a + q, 0) + svc.count();
   const MAX_QTY = 100;   // same ceiling bump() has always applied; the Worker still re-validates price, stock and limits at checkout
@@ -346,51 +346,19 @@ async function shopPage(uid) {
     c.minus.setAttribute("aria-disabled", String(n <= 0));
     c.plus.setAttribute("aria-disabled", String(n >= MAX_QTY));
   };
-  // The Worker's verified product total (after shop discount, loyalty tier and promo code) from the open review, kept only while the cart still matches it.
-  let quote = null;
-  const itemsSig = () => JSON.stringify(Object.entries(items).sort());
-  const quoteSink = sig => st => {
-    const v = st[0] && !st[0].result ? st[0].verified : null;
-    quote = v && Number.isFinite(v.totalMinor) ? { sig, totalMinor: v.totalMinor, discountMinor: v.discountMinor || 0 } : null;
-    drawBar();
-  };
   function drawBar() {
     cartBar.hidden = !count();
-    const q = quote && quote.sig === itemsSig() ? quote : null;
-    const total = q ? q.totalMinor + svc.subtotalMinor() : subtotal();
-    cartBar.replaceChildren(h("div", {}, h("b", {}, `${count()} item${count() === 1 ? "" : "s"}`), " · ", money(total), svc.isEstimate() ? " (estimate)" : "", q && q.discountMinor > 0 && h("div", { class: "cart-save" }, `Includes ${money(q.discountMinor)} in savings`)), h("button", { class: "button", onclick: review }, "Review order"));
+    const total = subtotal();
+    cartBar.replaceChildren(h("div", {}, h("b", {}, `${count()} item${count() === 1 ? "" : "s"}`), " · ", money(total), svc.isEstimate() ? " (estimate)" : ""), h("button", { class: "button", onclick: review }, "Review order"));
   }
   function drawCart() {
     drawBar();
     for (const id of Object.keys(ctl)) syncCtl(id);
     syncDock();
-    syncProducts();
   }
   const bump = (id, d) => { const n = Math.max(0, Math.min(MAX_QTY, (items[id] || 0) + d)); n ? items[id] = n : delete items[id]; persist(); drawCart(); };
-  function review() {
-    if (!state.me) { checkout.replaceChildren(h("div", { class: "notice" }, "Log in to place your order. ", h("a", { href: "/login?next=" + encodeURIComponent(location.pathname) }, "Log in"), " or ", h("a", { href: "/register" }, "create an account"), ".")); checkout.scrollIntoView(); return; }
-    if (!svc.hasAny) { reviewing = false; mountCheckout(checkout, [buildGroup(r, items)], afterProducts, quoteSink(itemsSig())); }   // no services on this shop: exactly as before
-    else {
-      // Products keep their own checkout; Robux via Plus / In-Game Gifting are separate orders, each with its own panel. All of them follow the cart from here on.
-      reviewing = true; prodBox = null; prodSig = "";
-      const svcBox = h("div", { class: "stack" });
-      checkout.replaceChildren(svcBox);
-      svc.mountPanels(svcBox);
-      syncProducts();
-    }
-    checkout.scrollIntoView({ behavior: "smooth" });
-  }
-  const afterProducts = st => { if (st.every(x => x.result)) { items = {}; prodBox = null; prodSig = ""; drawCart(); } };   // the placed-order box stays on screen
-  // Rebuilds the product checkout when the cart contents change, so it never shows or places an out-of-date list.
-  function syncProducts() {
-    if (!reviewing) return;
-    if (!Object.keys(items).length) { if (prodBox) { prodBox.remove(); prodBox = null; prodSig = ""; } return; }
-    const sig = JSON.stringify(Object.entries(items).sort());
-    if (prodBox && sig === prodSig) return;
-    if (!prodBox) { prodBox = h("div", {}); checkout.prepend(prodBox); }
-    prodSig = sig;
-    mountCheckout(prodBox, [buildGroup(r, items)], afterProducts, quoteSink(sig));
-  }
+  // Checkout lives on its own page; the selection is already saved for this tab (product cart and service selection).
+  const review = () => go(`/shop/${uid}/secure_checkout`);
   const canOrder = p => p.inStock && r.shop.acceptingOrders;
   // One quantity control for both views, so the cart, the sticky bar and the limits behave identically in Cards and Table.
   const qtyControl = p => {
@@ -434,7 +402,7 @@ async function shopPage(uid) {
       h("div", { class: "stack" }, loy.tiers.map(t => { const d = h("span", { class: "dot", "aria-hidden": "true" }, ICON[t.icon] || "⭐"); d.style.background = t.color; return h("div", { class: "tier" }, d, h("div", {}, h("b", {}, t.name), h("div", { class: "muted small" }, [loy.mode !== "spending" ? `${t.thresholdOrders} orders` : null, loy.mode !== "orders" ? money(t.thresholdSpendMinor) + " spent" : null].filter(Boolean).join(" · "), t.benefitPercent ? ` · ${t.benefitPercent}% off` : ""))); }))) : null,
     svc.node && h("div", { class: "section" }, svc.node),
     r.products.length || !svc.hasAny ? h("section", { class: "section stack" }, h("div", { class: "row between" }, h("h2", {}, "Products"), viewToggle), r.products.length ? listBox : empty("This shop has not listed any products yet.", "Please check back later.")) : null,
-    checkout, cartBar);
+    cartBar);
   drawList();
 }
 

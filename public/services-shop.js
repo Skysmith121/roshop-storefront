@@ -1,10 +1,9 @@
-// Public shop page: Robux via Plus amounts, In-Game Gifting games as collapsible sections, and the service checkout.
-// Reads the existing public endpoints (GET /api/marketplace/shops/:uid/services/robux-plus and .../in-game-gifting) and places orders with
-// POST /api/orders/service. The Worker decides every price and checks stock, so what is shown here is only what the customer saw.
+// Public shop page: Robux via Plus amounts and In-Game Gifting games as collapsible sections (browse and select only).
+// The selection is kept per shop for this browser tab; /shop/<uid>/secure_checkout (secure-checkout.js) reads it back through
+// loadCheckoutSelection() and places the orders. The Worker decides every price and checks stock.
 // Product carts are not touched: the shop page asks this module for its count and total and adds them to the sticky bar.
-import { h, money, toast, offeringBadge, nodesOnly, go } from "./core.js";
-import { request, newKey, rbx } from "./services-api.js";
-import { qrPanel, clearPayUi } from "./qr.js";
+import { h, money, toast, offeringBadge, nodesOnly } from "./core.js";
+import { request, rbx } from "./services-api.js";
 
 const MAX_QTY = 99;            // same limits as the Worker (checkout-input.ts)
 const MAX_LINES = 10;
@@ -20,9 +19,8 @@ const writeStore = v => { try { sessionStorage.setItem(STORE, JSON.stringify(v))
  *   count()         number of selected units (one Robux amount counts as 1)
  *   subtotalMinor() sum of the selected prices (gifting prices are the shop's estimates)
  *   isEstimate()    true while the total includes a price staff will still confirm
- *   mountPanels(el) puts the checkout panels for the current selection into el and keeps them in step with later changes
  */
-export async function loadShopServices({ uid, shopName, acceptingOrders, isOwner, onChange }) {
+export async function loadShopServices({ uid, acceptingOrders, isOwner, onChange }) {
   const get = path => request(path).catch(() => null);
   let [rbxRes, giftRes] = await Promise.all([get(`/api/marketplace/shops/${uid}/services/robux-plus`), get(`/api/marketplace/shops/${uid}/services/in-game-gifting`)]);
   let robux = null, gift = null, open = !!acceptingOrders;
@@ -35,7 +33,7 @@ export async function loadShopServices({ uid, shopName, acceptingOrders, isOwner
 
   const sel = { tierId: null, expId: null, items: {} };
   const passes = {};                                   // game id -> live gamepasses
-  const codes = { robux: {}, gifting: {} }, quotes = {};
+  const quotes = {};
   const loadPasses = (expId, force) => {
     if (passes[expId] && !force && !passes[expId].error) return passes[expId].wait;
     const p = passes[expId] = { list: [], error: "", loading: true };
@@ -69,7 +67,7 @@ export async function loadShopServices({ uid, shopName, acceptingOrders, isOwner
   const rawOf = k => k === "robux" ? tierOf(sel.tierId)?.priceMinor ?? 0 : giftTotal();
   const subtotalMinor = () => ["robux", "gifting"].reduce((a, k) => a + (quotes[k]?.sig === sigOf(k) ? quotes[k].totalMinor : rawOf(k)), 0);   // after discounts
   const selectionBody = k => k === "robux" ? { shopUid: uid, service: "robux_plus", tierId: sel.tierId } : { shopUid: uid, service: "in_game_gifting", items: Object.entries(sel.items).map(([itemId, quantity]) => ({ itemId, quantity })) };
-  const sigOf = k => JSON.stringify([selectionBody(k), rawOf(k), codes[k].code, codes[k].scope]);
+  const sigOf = k => JSON.stringify([selectionBody(k), rawOf(k)]);
   const pending = {};
   async function refreshQuote(k) {
     if (!canOrder() || !rawOf(k)) return;
@@ -77,36 +75,16 @@ export async function loadShopServices({ uid, shopName, acceptingOrders, isOwner
     if (pending[k] === sig) return;
     pending[k] = sig;
     try {
-      const r = await request("/api/orders/service/preview", { method: "POST", body: { ...selectionBody(k), promoCode: codes[k].code, promoScope: codes[k].scope } });
+      const r = await request("/api/orders/service/preview", { method: "POST", body: selectionBody(k) });
       if (sig !== sigOf(k)) return;
-      codes[k].error = r.promoError || "";
-      if (r.promoError) { codes[k].code = codes[k].scope = undefined; }
-      quotes[k] = { ...r, sig: sigOf(k) };
-    } catch (e) { codes[k].error = e.status === 401 ? "Sign in to see discounts and apply codes." : e.message; }
+      quotes[k] = { ...r, sig };
+    } catch { /* signed out or offline: the bar keeps the list price; checkout shows the reason */ }
     finally { if (pending[k] === sig) delete pending[k]; }
-    for (const p of panels) p.draw();
     onChange?.();
   }
   const isEstimate = () => giftCount() > 0 && gift?.pricingMode === "staff_confirmed";
 
-  const panels = new Set();
-  // Checkout panels follow the selection once the buyer has pressed "Review order" (see mountPanels below).
-  let host = null, shown = [];   // shown: [{ kind, p }] in display order
-  const wanted = kind => kind === "robux" ? !!tierOf(sel.tierId) : giftCount() > 0;
-  function syncPanels() {
-    if (!host) return;
-    if (!host.isConnected) { host = null; shown = []; panels.clear(); return; }   // the buyer left the page
-    const before = shown.map(e => e.p);
-    // A panel that already placed its order stays on screen (it holds the reference and payment details); the others follow the selection.
-    shown = shown.filter(e => e.p.st.result || wanted(e.kind));
-    for (const kind of ["robux", "gifting"]) {
-      if (wanted(kind) && !shown.some(e => e.kind === kind && !e.p.st.result)) { const p = orderPanel(kind); panels.add(p); shown.push({ kind, p }); }
-    }
-    for (const p of before) if (!shown.some(e => e.p === p)) panels.delete(p);
-    const after = shown.map(e => e.p);
-    if (after.length !== before.length || after.some((p, i) => p !== before[i])) host.replaceChildren(...after.map(p => p.el));
-  }
-  const changed = () => { refreshQuote("robux"); refreshQuote("gifting"); persist(); syncAll(); syncPanels(); for (const p of panels) { if (p.el.isConnected) p.draw(); else panels.delete(p); } onChange?.(); };
+  const changed = () => { refreshQuote("robux"); refreshQuote("gifting"); persist(); syncAll(); onChange?.(); };
 
   /* ---- Robux via Plus ---- */
   // One unified price list. A service order holds exactly one tier (checkout-input.ts), so a line is 0 or 1 and choosing another line moves the choice.
@@ -249,121 +227,67 @@ export async function loadShopServices({ uid, shopName, acceptingOrders, isOwner
   };
   drawNode();
 
-  async function reload() {
-    [rbxRes, giftRes] = await Promise.all([get(`/api/marketplace/shops/${uid}/services/robux-plus`), get(`/api/marketplace/shops/${uid}/services/in-game-gifting`)]);
-    adopt(rbxRes, giftRes); if (sel.expId && passes[sel.expId]) await loadPasses(sel.expId, true); prune(); delete quotes.robux; delete quotes.gifting; refreshQuote("robux"); refreshQuote("gifting"); persist();
-    syncPanels();
-    if (node) { const keep = [...node.querySelectorAll(".svc-game.open")].map(a => a.dataset.title); drawNode(); for (const a of node.querySelectorAll(".svc-game")) if (keep.includes(a.dataset.title)) a.querySelector(".svc-trigger").click(); }
-    for (const p of panels) if (p.el.isConnected) p.draw();
-    onChange?.();
+  return { node, count, subtotalMinor, isEstimate, hasAny: !!node, hasSelection: () => count() > 0 };
+}
+
+/* ---------- checkout page: the saved selection, priced from a fresh catalog ---------- */
+/**
+ * Reads this tab's selection for a shop and matches it against the live catalog. Network errors are thrown (so a bad connection
+ * never silently empties the selection); anything the shop no longer offers is removed and reported through `dropped`.
+ */
+export async function loadCheckoutSelection(uid) {
+  const all = readStore(), saved = all[uid], out = { robux: null, gifting: null, dropped: false, acceptingOrders: true };
+  if (!saved) return out;
+  const get = path => request(path).catch(e => { if (e.status === 404) return null; throw e; });
+  const wantItems = Object.entries(saved.items || {}).filter(([, q]) => Number.isSafeInteger(q) && q > 0);
+  const [rr, gr] = await Promise.all([
+    saved.tierId ? get(`/api/marketplace/shops/${uid}/services/robux-plus`) : null,
+    wantItems.length ? get(`/api/marketplace/shops/${uid}/services/in-game-gifting`) : null,
+  ]);
+  out.acceptingOrders = (rr?.acceptingOrders ?? gr?.acceptingOrders ?? true) !== false;
+  const next = { tierId: null, expId: null, items: {} };
+
+  if (saved.tierId) {
+    const t = rr?.enabled ? rr.tiers?.find(x => x.id === saved.tierId && x.inStock) : null;
+    if (!t) out.dropped = true;
+    else {
+      next.tierId = t.id;
+      out.robux = {
+        body: { service: "robux_plus", tierId: t.id }, extra: { expectedRobuxAmount: t.robuxAmount }, totalMinor: t.priceMinor,
+        lines: [{ name: `Robux via Plus (R$ ${rbx(t.robuxAmount)})`, detail: t.label, totalMinor: t.priceMinor }],
+      };
+    }
   }
 
-  /* ---- checkout panels ---- */
-  let savedName;   // one lookup of the account's saved Roblox username, shared by both panels
-  const loadSaved = () => savedName ??= request("/api/account/roblox").then(r => r.username?.username ?? "").catch(() => "");
-
-  function orderPanel(kind) {
-    const st = { mode: "saved", typed: "", saved: null, busy: false, err: "", notice: "", result: null, key: newKey(), sig: "" };
-    const el = h("div", { class: "panel svc-order" });
-    const title = (kind === "robux" ? "Robux via Plus" : "In-Game Gifting") + " — " + shopName;
-    const lines = () => kind === "robux"
-      ? (tierOf(sel.tierId) ? [{ text: `${tierOf(sel.tierId).label} (R$ ${rbx(tierOf(sel.tierId).robuxAmount)})`, total: tierOf(sel.tierId).priceMinor }] : [])
-      : Object.entries(sel.items).map(([id, q]) => { const f = itemOf(id); return f ? { text: `${q} × ${f.it.name}`, total: (f.it.estimatedPriceMinor ?? 0) * q } : null; }).filter(Boolean);
-    const total = () => lines().reduce((a, l) => a + l.total, 0);
-    const signature = () => kind === "robux" ? "r:" + sel.tierId + ":" + total() : "g:" + JSON.stringify(Object.entries(sel.items).sort()) + ":" + total();
-    const staff = () => kind === "gifting" && gift?.pricingMode === "staff_confirmed";
-
-    async function place() {
-      if (st.busy) return;
-      st.notice = "";
-      const sig = signature(); if (sig !== st.sig) { st.key = newKey(); st.sig = sig; }   // a changed selection is a new order; a retry of the same one replays the same order
-      const body = { shopUid: uid, service: kind === "robux" ? "robux_plus" : "in_game_gifting", idempotencyKey: st.key, expectedPriceMinor: total() };
-      if (kind === "robux") { body.tierId = sel.tierId; body.expectedRobuxAmount = tierOf(sel.tierId).robuxAmount; }
-      else body.items = Object.entries(sel.items).map(([itemId, quantity]) => ({ itemId, quantity }));
-      if (st.mode === "typed") { const name = st.typed.trim(); if (!/^[A-Za-z0-9_]{1,45}$/.test(name)) { st.err = "Enter up to 45 letters, numbers or underscores."; return draw(); } body.recipientUsername = name; }
-      else if (!st.saved) { st.err = "Save your Roblox username in your account, or enter the recipient's username."; return draw(); }
-      const q = quotes[kind]?.sig === sigOf(kind) ? quotes[kind] : null;
-      if (q) { body.expectedTotalMinor = q.totalMinor; body.promoCode = codes[kind].code; body.promoScope = codes[kind].scope; }
-      else if (codes[kind].code) { st.err = "Still checking your code. Try again in a moment."; refreshQuote(kind); return draw(); }
-      st.busy = true; st.err = ""; draw();
-      try {
-        const r = await request("/api/orders/service", { method: "POST", body });
-        st.result = r; clearPayUi();
-        if (kind === "robux") sel.tierId = null; else { sel.items = {}; sel.expId = null; }
-        changed();
-        if (r.orderId) { go(`/orders/${r.orderId}`); return; }   // the order continues on its dedicated session page (payment, chat, delivery)
-        reload();   // fresh stock and prices after the order
-      } catch (e) {
-        const code = e.data?.code;
-        if (e.status === 409 && ["TIER_CHANGED", "TOTAL_CHANGED", "TIER_UNAVAILABLE", "ITEM_UNAVAILABLE", "OUT_OF_STOCK", "EXPERIENCE_UNAVAILABLE", "PROMO_INVALID"].includes(code)) {
-          st.err = e.message; await reload(); if (code === "TIER_CHANGED" || code === "TOTAL_CHANGED") st.notice = "The price was updated. Please check the new total and confirm again.";
-          toast(st.notice || e.message, true);
-        } else st.err = e.message;
-      } finally { st.busy = false; draw(); }
+  if (wantItems.length) {
+    const exp = gr?.enabled ? gr.experiences?.find(e => e.id === saved.expId) : null;
+    let list = exp ? [...exp.items] : [];
+    if (exp && wantItems.some(([id]) => id.startsWith("gp:"))) list = list.concat((await request(`/api/marketplace/shops/${uid}/experiences/${exp.id}/gamepasses`)).items);
+    const lines = [], items = [];
+    for (const [id, q] of wantItems) {
+      const it = list.find(i => i.id === id);
+      if (!it || !(it.estimatedPriceMinor > 0)) { out.dropped = true; continue; }
+      const quantity = it.live ? 1 : Math.min(q, MAX_QTY);
+      next.items[id] = quantity; next.expId = exp.id;
+      items.push({ itemId: id, quantity });
+      lines.push({ name: quantity > 1 ? `${quantity} × ${it.name}` : it.name, detail: `${it.kind === "gamepass" ? "Gamepass" : "Item"} · ${exp.title}`, iconUrl: it.iconUrl || exp.iconUrl, totalMinor: it.estimatedPriceMinor * quantity });
     }
-
-    function promoBox(scope, label) {
-      const c = codes[kind], on = c.code && c.scope === scope;
-      const input = h("input", { value: on ? c.code : c[scope] ?? "", disabled: on, maxlength: "40", autocomplete: "off", autocapitalize: "characters", "aria-label": label, oninput: e => { c[scope] = e.target.value; } });
-      const act = () => { c.error = ""; if (on) { c.code = c.scope = undefined; } else { const v = input.value.trim(); if (!v) return; c.code = v; c.scope = scope; } draw(); onChange?.(); refreshQuote(kind); };
-      return h("div", { class: "field" }, h("b", { class: "small" }, label), h("div", { class: "row" }, input, h("button", { type: "button", class: "button sm ghost", disabled: !canOrder(), onclick: act }, on ? "Remove" : "Apply")));
-    }
-    function priceBox() {
-      const c = codes[kind], q = quotes[kind]?.sig === sigOf(kind) ? quotes[kind] : null;
-      const row = (a, b) => h("div", { class: "row between" }, h("span", {}, a), h("span", {}, b));
-      const off = f => (q?.breakdown ?? []).filter(f).map(x => row(`${x.type === "promo" ? (x.scope === "shop" ? "Shop Promo" : "Platform Promo") : x.type === "loyalty" ? "Loyalty Tier" : "Shop Discount"}: ${x.label}`, "-" + money(x.amountMinor)));
-      return h("div", { class: "stack" },
-        promoBox("shop", "Shop Promo Code"),
-        c.showPlatform || c.scope === "platform" ? promoBox("platform", "Platform Promo Code") : h("button", { type: "button", class: "button sm ghost", onclick: () => { c.showPlatform = true; draw(); } }, "Add Platform Promo Code"),
-        h("small", { class: "muted" }, "One code per order: applying one replaces the other."),
-        c.error && h("div", { class: "notice warn", role: "alert" }, c.error),
-        c.code && q && h("div", { class: "notice good", role: "status" }, "Code applied."),
-        row("Subtotal", money(total())), ...off(() => true),
-        h("div", { class: "row between" }, h("b", {}, staff() ? "Estimated total" : "Total"), h("b", {}, money(q ? q.totalMinor : total()))));
-    }
-
-    function draw() {
-      if (st.result) {
-        const r = st.result;
-        return fill(el, h("h2", {}, `${title} — order placed ✔`),
-          h("p", {}, "Reference: ", h("b", {}, r.reference), r.replayed ? " (already placed)" : ""),
-          h("p", {}, r.awaitingPriceConfirmation ? "Estimated total: " : "Total: ", h("b", {}, money(r.confirmedFinalPriceMinor ?? r.totalMinor))),
-          r.notice && h("div", { class: "notice warn", role: "status" }, r.notice),
-          r.awaitingPriceConfirmation ? h("div", { class: "notice" }, h("b", {}, "Waiting for the shop"), h("p", { class: "small" }, "The shop will confirm your final price first. You will get a notification, and payment details appear on your order once it is confirmed."))
-            : h("div", { class: "notice" }, h("b", {}, "How to pay"), h("p", { class: "small" }, r.paymentInstructions || "This shop has not added payment instructions yet. Contact the shop using the details on its profile.")),
-          !r.awaitingPriceConfirmation && r.paymentQr && (st.qr ??= qrPanel({ orderId: r.orderId, qr: r.paymentQr, shopName })),
-          r.recipient?.username && h("p", { class: "muted small" }, "Delivering to: ", h("b", {}, r.recipient.displayName || r.recipient.username), r.recipient.verification === "verified" ? " (found on Roblox)" : " (not checked)"),
-          h("a", { class: "button", href: "/orders" }, "View my orders"));
-      }
-      const ls = lines();
-      if (!ls.length) return fill(el, h("p", { class: "muted" }, "Nothing selected."));
-      const rows = ls.map(l => h("div", { class: "row between" }, h("span", {}, l.text), h("span", {}, money(l.total))));
-      const savedLabel = st.saved === null ? "Checking your account…" : st.saved ? `My saved username: ${st.saved}` : "No saved username yet";
-      const gameTitle = kind === "gifting" ? expOf(sel.expId)?.title : "";
-      fill(el,
-        h("h2", {}, title), gameTitle && h("p", { class: "muted" }, "Game: ", h("b", {}, gameTitle)), ...rows,
-        priceBox(),
-        staff() && h("p", { class: "muted small" }, "The shop confirms your final price after you place the order. You will not be asked to pay before that."),
-        h("fieldset", { class: "field svc-recipient" }, h("legend", {}, "Who receives it?"),
-          h("label", { class: "check" }, h("input", { type: "radio", name: "rcp-" + kind, checked: st.mode === "saved", disabled: !st.saved, onchange: () => { st.mode = "saved"; draw(); } }), savedLabel),
-          !st.saved && st.saved !== null && h("small", { class: "muted" }, h("a", { href: "/account" }, "Add your Roblox username in your account"), " or enter one below."),
-          h("label", { class: "check" }, h("input", { type: "radio", name: "rcp-" + kind, checked: st.mode === "typed", onchange: () => { st.mode = "typed"; draw(); el.querySelector(".svc-typed")?.focus(); } }), "Another Roblox username"),
-          st.mode === "typed" && h("input", { class: "svc-typed", value: st.typed, maxlength: "45", autocomplete: "off", autocapitalize: "none", autocorrect: "off", spellcheck: "false", placeholder: "RobloxUsername", "aria-label": "Recipient Roblox username", oninput: e => { st.typed = e.target.value; } })),
-        st.notice && h("div", { class: "notice warn", role: "status" }, st.notice),
-        !open && h("div", { class: "notice err" }, "This shop is not accepting orders right now."),
-        isOwner && h("div", { class: "notice err" }, "You cannot place orders in your own shop."),
-        st.err && h("div", { class: "notice err", role: "alert" }, st.err),
-        h("div", { class: "row" }, h("button", { class: "button", type: "button", disabled: st.busy || !canOrder(), onclick: place }, st.busy ? "Placing order…" : "Confirm and place order"),
-          h("button", { class: "button ghost", type: "button", disabled: st.busy, onclick: () => { if (kind === "robux") sel.tierId = null; else { sel.items = {}; sel.expId = null; } changed(); } }, "Clear selection")));
-    }
-    loadSaved().then(name => { st.saved = name; if (!name) st.mode = "typed"; draw(); });
-    draw(); refreshQuote(kind);
-    return { el, draw, st };
+    if (items.length) out.gifting = {
+      body: { service: "in_game_gifting", items }, extra: {}, lines, gameTitle: exp.title, estimate: gr.pricingMode === "staff_confirmed",
+      totalMinor: lines.reduce((a, l) => a + l.totalMinor, 0),
+    };
   }
 
-  /** Fills `el` (already on the page) with the checkout panels for the current selection and keeps them in step with it:
-   *  a panel appears when something is chosen, disappears when its selection is cleared, and a changed quantity or total updates it in place. */
-  function mountPanels(el) { host = el; shown = []; panels.clear(); syncPanels(); }
+  if (next.tierId || next.expId) all[uid] = next; else delete all[uid];
+  writeStore(all);
+  return out;
+}
 
-  return { node, count, subtotalMinor, isEstimate, mountPanels, hasAny: !!node, hasSelection: () => count() > 0 };
+/** Forgets one service of a shop's selection ("robux" or "gifting") once its order is placed. */
+export function clearSelection(uid, kind) {
+  const all = readStore(), s = all[uid];
+  if (!s) return;
+  if (kind === "robux") s.tierId = null; else { s.items = {}; s.expId = null; }
+  if (!s.tierId && !Object.keys(s.items || {}).length) delete all[uid];
+  writeStore(all);
 }
