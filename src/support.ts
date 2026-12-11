@@ -1,5 +1,6 @@
 import type { Env, AuthUser } from "./types";
 import { json, error, id, makeRef, audit, readJson, cleanText, rateLimit, validUid } from "./security";
+import { supportRequestsBlocked } from "./support-live";
 
 export const REPORT_CATEGORIES = ["scam_or_fraud", "counterfeit_or_stolen", "prohibited_item", "misleading_listing", "harassment", "other"];
 
@@ -38,6 +39,9 @@ export async function submitSupport(request: Request, env: Env, user: AuthUser) 
   const b = await readJson(request);
   const subject = cleanText(b?.subject, 3, 100), message = cleanText(b?.message, 10, 1500);
   if (!b || !["question", "dispute", "appeal"].includes(b.kind) || !subject || !message) return error("Choose a type and describe your request (at least 10 characters).");
+  // Owner setting "Allow Support Requests While Away": enforced here so every route into the ticket flow follows it.
+  const away = await supportRequestsBlocked(env);
+  if (away.blocked) return json({ error: "Support requests are paused while the team is away. " + away.awayMessage, away: true, awayMessage: away.awayMessage }, 403);
   if (!await rateLimit(env, "support:" + user.id, 10, 86400)) return error("You have reached today's support request limit.", 429);
   let orderId: string | null = null, shopId: string | null = null;
   if (b.kind === "dispute") {
