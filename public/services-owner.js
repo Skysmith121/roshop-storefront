@@ -270,49 +270,203 @@ export async function robuxPlusPage(shop, dataTable) {
 }
 
 /* ===================================================================== In-Game Gifting ===================================================================== */
+// Six collapsible cards (Main Settings, Pricing Method, Pricing Configuration, Gamepass Listings, Supported Games, Pricing Tips) and one action bar.
+// Everything the owner types lives in `draft`, not in the DOM, so collapsing a card, switching the pricing method, filtering, sorting or paging never loses it.
+// Save Changes sends it with the existing PUT .../services/in-game-gifting (plus pricingMethod and customGamepassPrices, see gifting-owner-settings.ts).
+
+const minorToPeso = n => (n % 100 === 0 ? String(n / 100) : (n / 100).toFixed(2));
+const pesos = n => "₱" + Number(n).toLocaleString("en-PH");
+const PAGE_SIZES = [5, 10, 25];
+const RATE_PAGE_SIZE = 10;
+
+/** A dark-navy accordion card: icon, title, subtitle and a right-aligned chevron. Open or closed never touches the content inside. */
+function gcard({ icon, title, sub, open = true }, ...body) {
+  const chev = h("span", { class: "gft-chev", "aria-hidden": "true" }, open ? "▴" : "▾");
+  const d = h("details", { class: "gft-card", open },
+    h("summary", {}, h("span", { class: "gft-icon", "aria-hidden": "true" }, icon), h("span", { class: "gft-title" }, h("h2", {}, title), sub && h("span", { class: "gft-sub" }, sub)), chev),
+    h("div", { class: "gft-body" }, body));
+  d.addEventListener("toggle", () => { chev.textContent = d.open ? "▴" : "▾"; });
+  return d;
+}
 
 export async function giftingPage(shop) {
   const gBase = `/api/shops/${shop.id}/services/in-game-gifting`, eBase = `/api/shops/${shop.id}/experiences`, writable = shop.status === "active";
   let [gift, exps] = await Promise.all([request(gBase), request(eBase)]);
-  const settingsBox = h("div"), gamesBox = h("div", { class: "stack" }), itemsBox = h("div", { class: "stack" });
+  const gamesBox = h("div", { class: "stack" }), itemsBox = h("div", { class: "stack" });
   const openGames = new Set();
   let manual = null;   // { input } while Roblox could not be reached and the owner is asked to type the title by hand
 
   const run = async (fn, ok, after) => { try { await fn(); if (ok) toast(ok); await (after || reloadAll)(); } catch (e) { toast(e.message, true); } };
   const reloadAll = async () => { [gift, exps] = await Promise.all([request(gBase), request(eBase)]); drawGames(); drawItems(); };
-  const reloadItems = async () => { gift = await request(gBase); drawItems(); };
+  const reloadItems = async () => { gift = await request(gBase); drawItems(); drawRows(); };
 
-  /* ---- 1. settings ---- */
-  const s = gift.settings;
-  const preview = h("p", { class: "muted small", role: "status", "aria-live": "polite" });
-  const showPreview = v => {
-    const raw = String(v ?? "").trim(), stored = raw === "" ? 0 : perRobuxToStored(raw);
-    preview.textContent = stored === null ? "Enter your rate in pesos per Robux, for example 0.45."
-      : stored === 0 ? "Enter your rate to see example prices."
-      : stored < MIN_RATE_STORED ? "The lowest rate is ₱0.01 per Robux."
-      : `For example: a 100 Robux item costs ${money(giftEstimate(100, stored))} and a 1,000 Robux item costs ${money(giftEstimate(1000, stored))}.` + (stored % MIN_RATE_STORED ? " Two decimals are recommended." : "");
-  };
-  showPreview(storedToPerRobux(s.rateMinorPer1000Robux));
-  settingsBox.append(h("section", { class: "ws-card stack" }, h("h2", {}, "Gifting settings"),
-    h("p", { class: "muted small" }, "Your price is worked out from one rate: how much you charge for 1 Robux. Each item’s price is its Robux price × that rate (for example 0.45), rounded up to the next centavo."),
-    form([
-      { name: "enabled", label: "Show In-Game Gifting on my shop page", type: "checkbox", value: s.enabled },
-      { name: "rate", label: "Your rate: ₱ per Robux", type: "number", value: storedToPerRobux(s.rateMinorPer1000Robux), hint: "Two decimals are recommended, for example 0.45 means ₱0.45 for every Robux. The lowest rate is 0.01. Set this before turning the service on.", attrs: { min: "0.01", step: "any", inputmode: "decimal", oninput: e => showPreview(e.target.value) } },
-      { name: "mode", label: "How the final price is set", type: "select", value: s.pricingMode, options: [["staff_confirmed", "Staff confirm the final price after the order is placed"], ["estimated", "The estimate is the final price"]] },
-      { name: "disclaimer", label: "Show a note that prices can differ by region", type: "checkbox", value: s.showRegionalPricingDisclaimer },
-      { name: "note", label: "Note for customers (optional)", value: s.note, attrs: { maxlength: "600" } }
-    ], "Save settings", async d => {
-      guard(shop);
-      const raw = String(d.rate ?? "").trim(), rate = raw === "" ? 0 : perRobuxToStored(raw);
-      if (rate === null) throw new Error("Enter your rate in pesos per Robux, for example 0.45.");
-      if (raw !== "" && rate < MIN_RATE_STORED) throw new Error("The lowest rate is ₱0.01 per Robux.");
-      if (d.enabled && rate < 1) throw new Error("Set your rate (₱ per Robux) before turning In-Game Gifting on.");
-      const note = clean(d.note);
-      if (note.length > 600) throw new Error("The note can be up to 600 characters.");
-      await request(gBase, { method: "PUT", body: { enabled: !!d.enabled, rateMinorPer1000Robux: rate, pricingMode: d.mode, showRegionalPricingDisclaimer: !!d.disclaimer, note } });
-      toast("Settings saved."); await reloadItems();
-    }, { class: "stack" }), preview));
+  /* ---- what is saved, and what the owner is typing right now ---- */
+  const savedPrices = () => gift.pricing?.prices ?? {};
+  const fromSaved = () => ({
+    enabled: !!gift.settings.enabled, method: gift.pricing?.method === "custom" ? "custom" : "rate", rate: storedToPerRobux(gift.settings.rateMinorPer1000Robux),
+    mode: gift.settings.pricingMode, disclaimer: !!gift.settings.showRegionalPricingDisclaimer, note: gift.settings.note ?? "",
+    prices: {}   // gamepass ID -> text typed in the price box; only boxes the owner touched
+  });
+  let draft = fromSaved();
+  const rateStored = () => { const raw = String(draft.rate ?? "").trim(), n = raw === "" ? null : perRobuxToStored(raw); return n !== null && n >= MIN_RATE_STORED ? n : null; };
+  /** Rate-based price of one gamepass: the same whole-peso rounding the Worker uses (nearest peso, never below ₱1). */
+  const ratePeso = robux => { const st = rateStored(); return st === null ? null : Math.max(1, Math.round((robux * st) / 1000 / 100)); };
+  const customText = id => draft.prices[id] ?? (savedPrices()[id] != null ? minorToPeso(savedPrices()[id]) : "");
+  const msg = h("p", { class: "form-msg", role: "status", "aria-live": "polite" });
+  const say = (text, bad) => { msg.className = "form-msg" + (bad ? " err" : text ? " good" : ""); msg.textContent = text; };
 
+  /* ---- 1. Main Settings ---- */
+  const enabledBox = h("input", { type: "checkbox", checked: draft.enabled, disabled: !writable, onchange: e => { draft.enabled = e.target.checked; } });
+  const modeSel = h("select", { disabled: !writable, onchange: e => { draft.mode = e.target.value; } },
+    [["staff_confirmed", "Staff confirm the final price after the order is placed"], ["estimated", "The estimate is the final price"]].map(([v, l]) => h("option", { value: v, selected: v === draft.mode }, l)));
+  const discBox = h("input", { type: "checkbox", checked: draft.disclaimer, disabled: !writable, onchange: e => { draft.disclaimer = e.target.checked; } });
+  const noteInput = h("input", { type: "text", maxlength: "600", value: draft.note, disabled: !writable, oninput: e => { draft.note = e.target.value; } });
+  const mainCard = gcard({ icon: "⚙️", title: "Main Settings", sub: "Configure how your In-Game Gifting service works." },
+    h("label", { class: "check" }, enabledBox, "Show In-Game Gifting on my shop page"),
+    h("label", { class: "field" }, "How the final price is set", modeSel),
+    h("label", { class: "check" }, discBox, "Show a note that prices can differ by region"),
+    h("label", { class: "field" }, "Note for customers (optional)", noteInput));
+
+  /* ---- 2. Pricing Method ---- */
+  const methodDefs = [
+    { id: "custom", icon: "🏷️", title: "Custom Item Pricing", text: "Set individual prices for each gamepass." },
+    { id: "rate", icon: "📈", title: "Rate-Based Pricing", text: "Automatically calculate prices using your configured rate per Robux." }
+  ];
+  const methodBtns = methodDefs.map(m => {
+    const tag = h("span", { class: "gft-tag" });
+    const b = h("button", { type: "button", class: "gft-method", role: "radio", disabled: !writable, onclick: () => setMethod(m.id) },
+      h("span", { class: "gft-radio", "aria-hidden": "true" }), h("span", { class: "gft-micon", "aria-hidden": "true" }, m.icon),
+      h("span", { class: "gft-mtext" }, h("b", {}, m.title), h("span", { class: "gft-sub" }, m.text)), tag);
+    return { m, b, tag };
+  });
+  const methodCard = gcard({ icon: "💱", title: "Pricing Method", sub: "Choose how you want to handle pricing for your gamepasses." },
+    h("div", { class: "gft-methods", role: "radiogroup", "aria-label": "Pricing method" }, methodBtns.map(x => x.b)));
+
+  /* ---- 3. Pricing Configuration (Rate-Based Pricing only) ---- */
+  const rateInput = h("input", { type: "text", inputmode: "decimal", autocomplete: "off", placeholder: "0.45", "aria-label": "Price per 1 Robux in pesos", value: draft.rate, disabled: !writable,
+    oninput: e => { draft.rate = e.target.value; drawPreview(); drawRows(); } });
+  const rateHint = h("small", { class: "muted" });
+  const prevMain = h("b", { class: "gft-prev-main" }), prevEx = h("span", { class: "muted" });
+  const rateCard = gcard({ icon: "🧮", title: "Pricing Configuration", sub: "Set your price per Robux to determine the estimated price for gifts." },
+    h("div", { class: "gft-config" },
+      h("div", { class: "field" }, h("label", {}, "Price per 1 Robux", h("span", { class: "gft-money" }, h("span", { "aria-hidden": "true" }, "₱"), rateInput)), rateHint),
+      h("div", { class: "gft-preview", role: "status", "aria-live": "polite" }, h("span", { class: "gft-prev-label" }, "Estimated price"), prevMain, prevEx)));
+  function drawPreview() {
+    const raw = String(draft.rate ?? "").trim(), st = raw === "" ? 0 : perRobuxToStored(raw);
+    rateHint.textContent = st === null ? "Enter your rate in pesos per Robux, for example 0.45."
+      : st === 0 ? "Enter your rate to see example prices."
+      : st < MIN_RATE_STORED ? "The lowest rate is ₱0.01 per Robux."
+      : "Two decimals are recommended, for example 0.45 means ₱0.45 for every Robux.";
+    const ok = rateStored();
+    prevMain.textContent = ok === null ? "≈ ₱— per Robux" : `≈ ₱${storedToPerRobux(ok)} per Robux`;
+    prevEx.textContent = ok === null ? "Example: 100 Robux ≈ ₱—" : `Example: 100 Robux ≈ ₱${Math.round(100 * (ok / RATE_SCALE))}`;
+  }
+
+  /* ---- 4. Gamepass Listings ---- */
+  const L = { expId: null, filter: "all", sort: "default", search: "", page: 0, pageSize: 10, loading: false, error: "" };
+  const passCache = new Map();   // game id -> { items, truncated }
+  const toolbar = h("div", { class: "gft-toolbar" }), rowsBox = h("div", { class: "gft-rows" }), pager = h("div", { class: "gft-pager" });
+  const listSub = h("span", { class: "gft-sub" });
+  const listCard = gcard({ icon: "🎟️", title: "Gamepass Listings", sub: "" }, toolbar, rowsBox, pager);
+  listCard.querySelector("summary .gft-title").append(listSub);
+  const liveGames = () => exps.experiences.filter(e => e.status === "live");
+
+  function refreshGameSelect() {
+    const live = liveGames();
+    if (!live.some(e => e.id === L.expId)) { L.expId = live[0]?.id ?? null; L.page = 0; }
+    drawToolbar();
+    if (L.expId) loadPasses(L.expId); else drawRows();
+  }
+  async function loadPasses(expId, fresh = false) {
+    if (!fresh && passCache.has(expId)) { drawRows(); return; }
+    L.loading = true; L.error = ""; drawRows();
+    try {
+      if (fresh) await request(`${eBase}/${expId}/gamepasses`, { method: "POST" });
+      passCache.set(expId, await request(`${eBase}/${expId}/gamepasses`));
+    } catch (e) { L.error = e.message; }
+    L.loading = false;
+    if (L.expId === expId) drawRows();
+  }
+
+  const option = (v, l, cur) => h("option", { value: v, selected: String(v) === String(cur) }, l);
+  function filterOptions() {
+    const base = [["all", "All gamepasses"], ["lt100", "Under R$100"], ["100-499", "R$100 – R$499"], ["500+", "R$500 and up"]];
+    return draft.method === "custom" ? [base[0], ["priced", "Price set"], ["unpriced", "No price yet"], ...base.slice(1)] : base;
+  }
+  const SORTS = [["default", "Roblox order"], ["robux-asc", "Robux: low to high"], ["robux-desc", "Robux: high to low"], ["name-asc", "Name: A to Z"]];
+  function drawToolbar() {
+    const custom = draft.method === "custom", live = liveGames();
+    if (!filterOptions().some(([v]) => v === L.filter)) L.filter = "all";
+    const sel = (label, opts, cur, on) => h("label", { class: "gft-ctl" }, h("span", {}, label), h("select", { onchange: e => on(e.target.value) }, opts.map(([v, l]) => option(v, l, cur))));
+    fill(toolbar,
+      live.length > 1 && sel("Game", live.map(e => [e.id, e.title]), L.expId, v => { L.expId = v; L.page = 0; loadPasses(v); }),
+      custom && h("label", { class: "gft-ctl gft-search" }, h("span", {}, "Search"), h("input", { type: "search", placeholder: "Search gamepass...", "aria-label": "Search gamepass", value: L.search, autocomplete: "off",
+        oninput: e => { L.search = e.target.value; L.page = 0; drawRows(); } })),
+      sel("Filter", filterOptions(), L.filter, v => { L.filter = v; L.page = 0; drawRows(); }),
+      sel("Sort", SORTS, L.sort, v => { L.sort = v; L.page = 0; drawRows(); }),
+      custom && sel("Show", PAGE_SIZES.map(n => [n, String(n)]), L.pageSize, v => { L.pageSize = Number(v); L.page = 0; drawRows(); }),
+      h("button", { type: "button", class: "button sm ghost", disabled: !writable || !L.expId || L.loading, onclick: () => loadPasses(L.expId, true) }, "↻ Refresh from Roblox"));
+  }
+
+  function visiblePasses() {
+    let list = (passCache.get(L.expId)?.items ?? []).slice();
+    const q = L.search.trim().toLowerCase(), custom = draft.method === "custom";
+    if (custom && q) list = list.filter(p => p.name.toLowerCase().includes(q));
+    list = list.filter(p => {
+      if (L.filter === "lt100") return p.robuxPrice < 100;
+      if (L.filter === "100-499") return p.robuxPrice >= 100 && p.robuxPrice < 500;
+      if (L.filter === "500+") return p.robuxPrice >= 500;
+      if (L.filter === "priced") return String(customText(p.passId)).trim() !== "";
+      if (L.filter === "unpriced") return String(customText(p.passId)).trim() === "";
+      return true;
+    });
+    if (L.sort === "robux-asc") list.sort((a, b) => a.robuxPrice - b.robuxPrice);
+    else if (L.sort === "robux-desc") list.sort((a, b) => b.robuxPrice - a.robuxPrice);
+    else if (L.sort === "name-asc") list.sort((a, b) => a.name.localeCompare(b.name));
+    return list;
+  }
+
+  function passRow(p, custom) {
+    const icon = p.iconUrl ? h("img", { class: "svc-icon", src: p.iconUrl, alt: "", loading: "lazy" }) : h("span", { class: "svc-icon svc-icon-ph", "aria-hidden": "true" }, "🎟️");
+    const price = custom
+      ? h("label", { class: "gft-money" }, h("span", { "aria-hidden": "true" }, "₱"), h("input", { type: "text", inputmode: "decimal", autocomplete: "off", placeholder: "Price (PHP)", "aria-label": `Price in PHP for ${p.name}`, value: customText(p.passId), disabled: !writable,
+        oninput: e => { draft.prices[p.passId] = e.target.value; } }))
+      : h("span", { class: "gft-calc" }, ratePeso(p.robuxPrice) === null ? "Set your rate" : `≈ ${pesos(ratePeso(p.robuxPrice))}`);
+    return h("li", { class: "gft-row" }, icon, h("span", { class: "gft-name" }, p.name), h("span", { class: "gft-robux" }, `R$ ${rbx(p.robuxPrice)}`), price);
+  }
+
+  function drawRows() {
+    const custom = draft.method === "custom";
+    const head = h("div", { class: "gft-row gft-head", "aria-hidden": "true" }, h("span", {}), h("span", {}, "Gamepass"), h("span", {}, "Robux"), h("span", {}, custom ? "Price (PHP)" : "Estimated price"));
+    if (!liveGames().length) { fill(rowsBox, empty("Add a game and turn it on in Supported Games to see its gamepasses.")); fill(pager); return; }
+    if (L.loading) { fill(rowsBox, h("p", { class: "muted small", role: "status" }, "Loading gamepasses…")); fill(pager); return; }
+    if (L.error) { fill(rowsBox, h("div", { class: "notice warn", role: "status" }, L.error)); fill(pager); return; }
+    const all = visiblePasses(), size = custom ? L.pageSize : RATE_PAGE_SIZE, pages = Math.max(1, Math.ceil(all.length / size));
+    L.page = Math.min(L.page, pages - 1);
+    const from = L.page * size, slice = all.slice(from, from + size);
+    fill(rowsBox, all.length ? [h("div", { class: "gft-grid" }, head, h("ol", {}, slice.map(p => passRow(p, custom))))] : empty(passCache.get(L.expId)?.items.length ? "No gamepasses match." : "No gamepasses are on sale for this game."));
+    fill(pager,
+      h("span", { class: "muted small", role: "status" }, all.length ? `Showing ${from + 1}–${from + slice.length} of ${all.length} items` : "Showing 0 of 0 items"),
+      passCache.get(L.expId)?.truncated && h("span", { class: "muted small" }, "Roblox returned only part of the list."),
+      h("span", { class: "row" },
+        h("button", { type: "button", class: "button sm ghost", "aria-label": "Previous page", disabled: L.page === 0, onclick: () => { L.page--; drawRows(); } }, "‹ Prev"),
+        h("button", { type: "button", class: "button sm ghost", "aria-label": "Next page", disabled: L.page >= pages - 1, onclick: () => { L.page++; drawRows(); } }, "Next ›")));
+  }
+
+  /* ---- switching the pricing method: changes what is shown, never what was typed ---- */
+  function setMethod(m) {
+    draft.method = m;
+    methodBtns.forEach(({ m: def, b, tag }) => {
+      const on = def.id === m;
+      b.setAttribute("aria-checked", on ? "true" : "false"); b.classList.toggle("on", on); b.tabIndex = on ? 0 : -1;
+      tag.textContent = on ? "Selected" : def.id === "rate" ? "Recommended" : ""; tag.hidden = !tag.textContent; tag.classList.toggle("on", on);
+    });
+    rateCard.hidden = m !== "rate";
+    listSub.textContent = m === "custom" ? "Set custom prices for each gamepass. Leave empty if you want to set later." : "Your gamepass items. Prices will be calculated using your rate per Robux.";
+    L.page = 0; drawToolbar(); drawRows();
+  }
+
+  /* ---- 5. Supported Games (the games and manual items below keep working exactly as before) ---- */
   /* ---- 2. supported games ---- */
   const statusBadge = e => e.status === "live" ? badge("Live", "ok") : e.status === "capped" ? badge("Over your limit, not shown", "warn") : badge("Hidden");
   const move = async (i, d) => {
@@ -350,6 +504,7 @@ export async function giftingPage(shop) {
   }
 
   function drawGames() {
+    refreshGameSelect();
     const atLimit = exps.savedCount >= exps.limit;
     const list = exps.experiences.map((e, i) => h("div", { class: "item" },
       h("div", { class: "svc-owner-game" },
@@ -362,8 +517,8 @@ export async function giftingPage(shop) {
         h("button", { class: "button sm ghost", type: "button", disabled: !writable, onclick: () => run(() => request(`${eBase}/${e.id}`, { method: "PATCH", body: { active: !e.active } }), e.active ? "Game hidden." : "Game shown.") }, e.active ? "Hide" : "Show"),
         h("button", { class: "button sm danger", type: "button", disabled: !writable, onclick: () => { if (!confirm(`Delete “${e.title}” and every gifting item under it? Past orders keep their own details.`)) return; run(() => request(`${eBase}/${e.id}`, { method: "DELETE" }), "Game deleted."); } }, "Delete")),
       h("details", {}, h("summary", {}, "Edit title or icon"), gameEdit(e))));
-    fill(gamesBox, 
-      h("div", { class: "row between" }, h("h2", {}, "Supported games"), h("span", { class: "muted small" }, `${exps.savedCount} of ${exps.limit} saved · ${exps.liveCount} shown to customers`), exps.premium ? badge("Premium", "premium") : badge("Free plan")),
+    fill(gamesBox,
+      h("div", { class: "row between" }, h("span", { class: "muted small" }, `${exps.savedCount} of ${exps.limit} saved · ${exps.liveCount} shown to customers`), exps.premium ? badge("Premium", "premium") : badge("Free plan")),
       exps.cappedCount > 0 && h("div", { class: "notice warn", role: "status" }, `${exps.cappedCount} saved game${exps.cappedCount === 1 ? " is" : "s are"} over your plan’s limit of ${exps.limit} and not shown to customers. Nothing was deleted. Move games up, or hide others, to choose which ones stay live.`),
       atLimit ? h("div", { class: "notice", role: "status" }, `You have saved the maximum of ${exps.limit} games for your plan. `, !exps.premium && h("a", { href: `/dashboard/${shop.id}/upgrade` }, "Upgrade to Premium"), !exps.premium && " for more.")
         : h("details", { open: !exps.experiences.length || !!manual }, h("summary", {}, "＋ Add a game"), manual && h("div", { class: "notice warn", role: "status" }, "Roblox could not be reached right now. Type the game’s title to add it by hand."), addGameForm()),
@@ -412,8 +567,8 @@ export async function giftingPage(shop) {
   }
 
   function drawItems() {
-    if (!exps.experiences.length) return fill(itemsBox, h("h2", {}, "Items and gamepasses"), empty("Add a game above, then add the items and gamepasses you gift in it."));
-    fill(itemsBox, h("h2", {}, "Items and gamepasses"),
+    if (!exps.experiences.length) return fill(itemsBox, h("h3", {}, "Items and gamepasses"), empty("Add a game above, then add the items and gamepasses you gift in it."));
+    fill(itemsBox, h("h3", {}, "Items and gamepasses"),
       h("p", { class: "muted small" }, "Each item or gamepass is its own listing under its game, and customers order them one by one. Games are shown to customers in the order above."),
       exps.experiences.map(e => {
         const n = gift.items.filter(i => i.experienceId === e.id).length;
@@ -423,6 +578,59 @@ export async function giftingPage(shop) {
       }));
   }
 
-  drawGames(); drawItems();
-  return h("div", { class: "stack" }, settingsBox, gamesBox, itemsBox);
+  const supportedCard = gcard({ icon: "🎮", title: "Supported Games", sub: "Manage your game selection and gamepass listings." }, gamesBox, itemsBox);
+
+  /* ---- 6. Pricing Tips ---- */
+  const tipsCard = gcard({ icon: "💡", title: "Pricing Tips", sub: "Learn how to set fair prices that match your shop’s value.", open: false },
+    h("ul", { class: "gft-tips" },
+      h("li", {}, "Rate-Based Pricing is the quickest way to stay consistent: one rate prices every gamepass, rounded to the nearest peso (never below ₱1)."),
+      h("li", {}, "Compare your rate with the Robux prices other shops charge, and remember to cover Roblox’s cut when a gamepass is bought for a customer."),
+      h("li", {}, "Use Custom Item Pricing when a few gamepasses need their own price. A gamepass with no custom price yet cannot be ordered until you set one."),
+      h("li", {}, "Prices can differ by region, so keep the regional note on in Main Settings and let staff confirm the final price when you are unsure.")));
+
+  /* ---- bottom action bar ---- */
+  function syncInputs() {
+    enabledBox.checked = draft.enabled; modeSel.value = draft.mode; discBox.checked = draft.disclaimer; noteInput.value = draft.note; rateInput.value = draft.rate;
+  }
+  function reset() {
+    if (!confirm("Reset to your last saved settings? Anything you changed and have not saved will be lost.")) return;
+    draft = fromSaved(); L.filter = "all"; L.sort = "default"; L.search = ""; L.page = 0;
+    syncInputs(); drawPreview(); setMethod(draft.method); say("");
+  }
+  async function save() {
+    try {
+      guard(shop);
+      const raw = String(draft.rate ?? "").trim(), rate = raw === "" ? 0 : perRobuxToStored(raw), rated = draft.method === "rate";
+      if (rated && rate === null) throw new Error("Enter your rate in pesos per Robux, for example 0.45.");
+      if (rated && raw !== "" && rate < MIN_RATE_STORED) throw new Error("The lowest rate is ₱0.01 per Robux.");
+      if (draft.enabled && rated && !(rate >= 1)) throw new Error("Set your rate (₱ per Robux) before turning In-Game Gifting on.");
+      const note = clean(draft.note);
+      if (note.length > 600) throw new Error("The note can be up to 600 characters.");
+      const changes = {}, names = new Map();
+      for (const c of passCache.values()) for (const p of c.items) names.set(p.passId, p.name);
+      for (const [id, text] of Object.entries(draft.prices)) {
+        const had = savedPrices()[id] ?? null, t = String(text ?? "").trim();
+        if (t === "") { if (had !== null) changes[id] = null; continue; }
+        const minor = pesoToMinor(t);
+        if (minor === null) throw new Error(`Enter the price of “${names.get(id) ?? "that gamepass"}” in pesos, for example 49.50 (up to ₱1,000,000.00).`);
+        if (minor < 1) throw new Error(`The price of “${names.get(id) ?? "that gamepass"}” must be more than ₱0.00.`);
+        if (minor !== had) changes[id] = minor;
+      }
+      const body = { enabled: draft.enabled, pricingMode: draft.mode, showRegionalPricingDisclaimer: draft.disclaimer, note, pricingMethod: draft.method };
+      if (rate !== null && (rated || rate >= MIN_RATE_STORED)) body.rateMinorPer1000Robux = rate;
+      if (Object.keys(changes).length) body.customGamepassPrices = changes;
+      saveBtn.disabled = true; say("Saving…");
+      await request(gBase, { method: "PUT", body });
+      gift = await request(gBase);
+      draft.prices = {}; draft.note = note;
+      syncInputs(); drawRows(); drawItems(); say("Changes saved."); toast("Changes saved.");
+    } catch (e) { say(e.message, true); toast(e.message, true); }
+    finally { saveBtn.disabled = !writable; }
+  }
+  const resetBtn = h("button", { type: "button", class: "button ghost lg", disabled: !writable, onclick: reset }, "↻ Reset to Default");
+  const saveBtn = h("button", { type: "button", class: "button lg", disabled: !writable, onclick: save }, "Save Changes");
+
+  drawGames(); drawItems(); drawPreview(); setMethod(draft.method);
+  return h("div", { class: "gft" }, mainCard, methodCard, rateCard, listCard, supportedCard, tipsCard,
+    h("div", { class: "gft-actions" }, resetBtn, saveBtn), msg);
 }
