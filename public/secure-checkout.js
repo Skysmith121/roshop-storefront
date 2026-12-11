@@ -2,7 +2,7 @@
 //   services  POST /api/orders/service/preview  and  POST /api/orders/service   (Robux via Plus, In-Game Gifting)
 //   products  POST /api/orders/preview          and  POST /api/orders
 // The Worker decides every price and discount. Each service (and the product cart) is its own order, with at most one promo code.
-import { state, api, h, money, toast, loading, errorPanel, go, nodesOnly, discountLines, logoEl } from "./core.js";
+import { state, api, h, money, moneyWhole, toast, loading, errorPanel, go, nodesOnly, discountLines, logoEl } from "./core.js";
 import { request, newKey } from "./services-api.js";
 import { loadCheckoutSelection, clearSelection } from "./services-shop.js";
 import { cart, buildGroup } from "./checkout.js";
@@ -233,22 +233,23 @@ export async function secureCheckoutPage(show, uid) {
   }
   function drawSummary() {
     const o = cur(), q = o.quote, subtotal = q?.subtotalMinor ?? o.data.totalMinor;
+    const fmt = o.kind === "gifting" ? moneyWhole : money;   // gamepass prices are whole pesos
     const saving = q ? subtotal - q.totalMinor : 0;
     const off = discountLines(q?.breakdown, saving).map(l => {
       const title = l.type === "promo" ? (l.title === "Platform Promo" ? "Platform Discount" : "Shop Discount") : l.title;
-      return h("div", { class: "co-row co-off" }, h("span", {}, title, l.detail && h("small", {}, `(${l.detail})`)), h("b", {}, "-" + money(l.amountMinor)));
+      return h("div", { class: "co-row co-off" }, h("span", {}, title, l.detail && h("small", {}, `(${l.detail})`)), h("b", {}, "-" + fmt(l.amountMinor)));
     });
     fill(summary, h("section", { class: "co-card" },
       h("div", { class: "co-head co-rule" }, icon("list", "co-head-icon"), h("h2", {}, "Order Summary")),
       h("ul", { class: "co-lines co-rule" }, o.data.lines.map(l => h("li", {},
         l.iconUrl ? h("img", { class: "co-thumb", src: l.iconUrl, alt: "" }) : logoEl(shop),
-        h("div", {}, h("b", {}, l.name), h("span", {}, l.detail)), h("b", { class: "co-price" }, money(l.totalMinor))))),
-      h("div", { class: "co-stack co-rule" }, h("div", { class: "co-row" }, h("span", {}, "Subtotal"), h("b", {}, money(subtotal))), ...off),
-      h("div", { class: "co-row co-total", "aria-live": "polite" }, h("span", {}, o.data.estimate ? "Estimated total" : "Total"), h("b", {}, q ? money(q.totalMinor) : "…")),
+        h("div", {}, h("b", {}, l.name), h("span", {}, l.detail)), h("b", { class: "co-price" }, fmt(l.totalMinor))))),
+      h("div", { class: "co-stack co-rule" }, h("div", { class: "co-row" }, h("span", {}, "Subtotal"), h("b", {}, fmt(subtotal))), ...off),
+      h("div", { class: "co-row co-total", "aria-live": "polite" }, h("span", {}, o.data.estimate ? "Estimated total" : "Total"), h("b", {}, q ? fmt(q.totalMinor) : "…")),
       !q && !o.quoteErr && loading(),
       o.quoteErr && h("div", { class: "notice err", role: "alert" }, o.quoteErr, " ", h("button", { type: "button", class: "button sm ghost", onclick: () => verify(o) }, "Try again")),
       o.data.estimate && h("p", { class: "muted small" }, "The shop confirms your final price after you place the order. You will not be asked to pay before that."),
-      saving > 0 && h("div", { class: "co-saving", role: "status" }, icon("check"), h("p", {}, o.code ? `You're saving ${money(saving)} with your promo code!` : `You're saving ${money(saving)} on this order!`))));
+      saving > 0 && h("div", { class: "co-saving", role: "status" }, icon("check"), h("p", {}, o.code ? `You're saving ${fmt(saving)} with your promo code!` : `You're saving ${fmt(saving)} on this order!`))));
   }
   function drawAction() {
     const o = cur(), why = blocked();

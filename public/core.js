@@ -48,6 +48,8 @@ export const offeringBadge = c => c === OFFERING_BOTH ? h("span", { class: "offe
   : c && OFFERINGS.includes(c) ? offerPill(c) : null;
 
 export const money = n => "₱" + (n / 100).toLocaleString("en-PH", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+/** Whole-peso amounts (In-Game Gifting gamepasses) show without centavos, e.g. ₱180; anything with centavos (a promo or loyalty saving) keeps two decimals. */
+export const moneyWhole = n => n % 100 === 0 ? "₱" + (n / 100).toLocaleString("en-PH", { maximumFractionDigits: 0 }) : money(n);
 /* ---------- discount breakdown (shared by checkout, the sticky bar's order review and the order session) ----------
    The Worker stores every saving as { type: "discount" | "loyalty" | "promo", scope?, code?, label, amountMinor }.
    Orders placed before scope/code existed still render: a promo without a scope is simply called "Promo Code". */

@@ -1,5 +1,5 @@
 import { trustRow } from "./partner/badges.js";
-import { state, api, h, money, date, label, ICON, nodesOnly, offeringBadge, offeringLabel, OFFERING_BOTH, toast, loading, empty, errorPanel, go, USERNAME_PATTERN, USERNAME_HINT, checkUsername, officialBadge, statusBadge, logoEl, bannerEl, shopCard, form, say, secretPanel } from "./core.js";
+import { state, api, h, money, moneyWhole, date, label, ICON, nodesOnly, offeringBadge, offeringLabel, OFFERING_BOTH, toast, loading, empty, errorPanel, go, USERNAME_PATTERN, USERNAME_HINT, checkUsername, officialBadge, statusBadge, logoEl, bannerEl, shopCard, form, say, secretPanel } from "./core.js";
 import { dashboardPage, ownerPage } from "./dashboard.js";
 import { staffPage } from "./staff.js";
 import { startAnnouncements } from "./announcement.js";
@@ -366,7 +366,7 @@ async function shopPage(uid) {
     cartBar.hidden = !(r.products.length || svc.hasAny);
     cartBar.replaceChildren(
       h("span", { class: "sh-cart-ico", "aria-hidden": "true" }, icon("cart", "sh-i lg")),
-      h("div", { class: "sh-cart-sum", role: "status" }, h("b", {}, `${n} item${n === 1 ? "" : "s"}`), " • ", h("span", { class: "sh-cart-total" }, money(total)), svc.isEstimate() ? h("small", { class: "muted" }, " (estimate)") : null),
+      h("div", { class: "sh-cart-sum", role: "status" }, h("b", {}, `${n} item${n === 1 ? "" : "s"}`), " • ", h("span", { class: "sh-cart-total" }, (svc.hasGifting() ? moneyWhole : money)(total)), svc.isEstimate() ? h("small", { class: "muted" }, " (estimate)") : null),
       h("button", { class: "button sh-checkout", type: "button", disabled: !n, onclick: () => { if (count()) review(); } }, "Proceed to Checkout", icon("arrow", "sh-i")));
   }
   function drawCart() {

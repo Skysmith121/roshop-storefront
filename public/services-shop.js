@@ -2,7 +2,7 @@
 // The selection is kept per shop for this browser tab; /shop/<uid>/secure_checkout (secure-checkout.js) reads it back through
 // loadCheckoutSelection() and places the orders. The Worker decides every price and checks stock.
 // Product carts are not touched: the shop page asks this module for its count and total and adds them to the sticky bar.
-import { h, money, toast, nodesOnly } from "./core.js";
+import { h, money, moneyWhole, toast, nodesOnly } from "./core.js";
 import { request, rbx } from "./services-api.js";
 
 const MAX_QTY = 99;            // same limits as the Worker (checkout-input.ts)
@@ -216,7 +216,7 @@ export async function loadShopServices({ uid, acceptingOrders, isOwner, onChange
     if (next) { sel.items[it.id] = next; sel.expId = exp.id; } else { delete sel.items[it.id]; if (!Object.keys(sel.items).length) sel.expId = null; }
     changed();
   }
-  const priceText = it => it.estimatedPriceMinor == null ? "No price yet" : (gift.pricingMode === "staff_confirmed" ? "≈ " : "") + money(it.estimatedPriceMinor);
+  const priceText = it => it.estimatedPriceMinor == null ? "No price yet" : (gift.pricingMode === "staff_confirmed" ? "≈ " : "") + (it.kind === "gamepass" ? moneyWhole : money)(it.estimatedPriceMinor);
   function itemCard(it, exp) {
     const q = h("span", { "aria-live": "polite" }, 0);
     const minus = h("button", { type: "button", "aria-label": "Remove one " + it.name, onclick: () => { bump(it, exp, -1); add.focus(); } }, "−");
@@ -286,7 +286,7 @@ export async function loadShopServices({ uid, acceptingOrders, isOwner, onChange
   };
   drawNode();
 
-  return { node, count, subtotalMinor, isEstimate, hasAny: !!node, hasSelection: () => count() > 0 };
+  return { node, count, subtotalMinor, isEstimate, hasGifting: () => giftCount() > 0, hasAny: !!node, hasSelection: () => count() > 0 };
 }
 
 /* ---------- checkout page: the saved selection, priced from a fresh catalog ---------- */
