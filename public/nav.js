@@ -50,7 +50,7 @@ function item(path, href, ico, text, { badge = 0, trail = "chev", cls = "", titl
 }
 
 /** The account dropdown (#nav). Order, top to bottom: Customer data, Shop / Marketplace, Miscellaneous (Log Out last). */
-export function buildAccountMenu({ me, path, unread, cartCount, staff, onLogout }) {
+export function buildAccountMenu({ me, path, unread, cartCount, staff, platformStaff, onLogout }) {
   const cartText = cartCount ? `Cart (${cartCount})` : "Cart";
   const customer = me
     ? [item(path, "/orders", "cart", "My Orders"), item(path, "/notifications", "bell", "Notifications", { badge: unread }), item(path, "/account", "gear", "Settings"), item(path, "/cart", "cart", cartText)]
@@ -60,6 +60,7 @@ export function buildAccountMenu({ me, path, unread, cartCount, staff, onLogout 
     me && me.role !== "platform_owner" && item(path, "/dashboard", "badge", me.role === "shop_owner" ? "My shops" : "Sell on StoreFront"),
     !me && item(path, "/apply", "badge", "Sell on StoreFront"),
     me && !!(staff?.active || staff?.invited) && item(path, "/staff", "shield", staff.invited ? `Staff (${staff.invited} new)` : "Staff"),
+    me && me.role !== "platform_owner" && platformStaff && item(path, "/owner", "shield", platformStaff.label + " Panel"),
     me?.role === "platform_owner" && item(path, "/owner", "crown", "Owner Panel", { cls: "is-owner" })]);
   const misc = [item(path, "/help", "help", "Help"), item(path, "/profile/RoShop_Official", "badge", "RoShop Official", { trail: "ext", title: "The official RoShop profile" })];
   const foot = me
@@ -87,7 +88,7 @@ export function buildBell({ unread }) {
 
 /** Secondary pill bar (#pillnav): Home, Shop, Support and a More menu. Existing routes stay reachable from More and the account menu. */
 export function buildPillNav({ me, path, cartCount, staff, onShop }) {
-  const MORE = nodesOnly([
+  const MORE = ([
     ["/premium", "badge", "Get Premium"],
     ["/cart", "cart", cartCount ? `Cart (${cartCount})` : "Cart"],
     me && me.role !== "platform_owner" ? ["/dashboard", "shop", me.role === "shop_owner" ? "My shops" : "Sell on StoreFront"] : null,

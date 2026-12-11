@@ -4,6 +4,7 @@ import { shopPromos, staffManager } from "./shoptools.js";
 import { ownerQrPanel } from "./qr.js";
 import { checkoutLauncher, shopTickets, paymentMethodsManager, ownerActivations } from "./premium.js";
 import { robuxPlusPage, giftingPage } from "./services-owner.js";
+import { openAgentChat } from "./live-chat.js";
 
 const act = (fn, ok) => async () => { try { await fn(); if (ok) toast(ok); state.render(); } catch (e) { toast(e.message, true); } };
 const dtLocal = s => (s ? s.slice(0, 16).replace(" ", "T") : "");
@@ -488,7 +489,7 @@ async function upgrade(shop) {
 }
 
 /* ===================== Platform Owner panel ===================== */
-const OWNER_TABS = [["overview", "Overview"], ["applications", "Shop Applications"], ["shops", "Registered Shops"], ["customers", "Customers"], ["owners", "Shop Owners"], ["orders", "Orders"], ["promos", "Platform Promo Codes"], ["entitlements", "Premium Management"], ["premium", "Purchase Requests"], ["announcement", "Announcement Banner"], ["reports", "Reports & Moderation"], ["support", "Support Requests"], ["settings", "Platform Settings"], ["audit", "Audit Logs"]];
+const OWNER_TABS = [["overview", "Overview"], ["applications", "Shop Applications"], ["shops", "Registered Shops"], ["customers", "Customers"], ["owners", "Shop Owners"], ["orders", "Orders"], ["promos", "Platform Promo Codes"], ["entitlements", "Premium Management"], ["premium", "Purchase Requests"], ["announcement", "Announcement Banner"], ["reports", "Reports & Moderation"], ["support", "Support Requests"], ["staff", "Staff Management"], ["settings", "Platform Settings"], ["audit", "Audit Logs"]];
 /* ---- Owner sidebar (visual navigation only; every destination below already exists) ---- */
 const SVG_NS = "http://www.w3.org/2000/svg";
 const PATHS = {
@@ -607,9 +608,9 @@ const SIDE_GROUPS = [
   ["General", [["overview", "home"], ["applications", "applications"], ["shops", "shops"], ["customers", "customers"], ["owners", "owners"], ["orders", "orders"], ["promos", "receipt"]]],
   ["Premium", [["entitlements", "premium"], ["premium", "receipt"]]],
   ["Communications", [["notifications", "bell", "/notifications", "Notifications"], ["announcement", "bell"], ["support", "support"]]],
-  ["System", [["reports", "flag"], ["settings", "settings"], ["audit", "audit"]]]
+  ["System", [["reports", "flag"], ["staff", "team"], ["settings", "settings"], ["audit", "audit"]]]
 ];
-function ownerShell(section, body) {
+function ownerShell(section, body, view = { groups: SIDE_GROUPS, title: "Owner panel", labels: TAB_LABEL }) {
   const side = { collapsed: store.get("rs_owner_side", false) === true, groups: store.get("rs_owner_groups", {}) };
   const shell = h("div", { class: "owner-shell", "data-collapsed": String(side.collapsed), "data-drawer": "closed" });
   const toggle = h("button", { class: "side-toggle", type: "button", "aria-controls": "owner-side" }, icon("dbl"));
@@ -623,11 +624,11 @@ function ownerShell(section, body) {
   closeBtn.addEventListener("click", () => setDrawer(false, true));
   const backdrop = h("div", { class: "side-backdrop", onclick: () => setDrawer(false, true) });
   const link = ([key, ic, href, text]) => {
-    const t = text || TAB_LABEL[key], cur = !href && key === section;
+    const t = text || view.labels[key] || TAB_LABEL[key], cur = !href && key === section;
     return h("li", {}, h("a", { class: "side-link", href: href || `/owner/${key}`, title: t, "aria-current": cur ? "page" : null }, icon(ic), h("span", { class: "side-label" }, t),
       href === "/notifications" && state.unread ? h("span", { class: "side-badge" }, String(state.unread)) : null));
   };
-  const groups = SIDE_GROUPS.map(([name, items], i) => {
+  const groups = view.groups.map(([name, items], i) => {
     const open = items.some(([k, , href]) => !href && k === section) || side.groups[name] !== false, gid = "side-g" + i;
     const grp = h("div", { class: "side-group", "data-open": String(open) });
     const btn = h("button", { class: "side-group-btn", type: "button", "aria-expanded": String(open), "aria-controls": gid }, h("span", {}, name), icon("chev", "ico chev"));
@@ -635,23 +636,32 @@ function ownerShell(section, body) {
     grp.append(btn, h("div", { class: "side-group-body" }, h("ul", { class: "side-list", id: gid }, items.map(link))));
     return grp;
   });
-  const nav = h("nav", { class: "owner-side", id: "owner-side", "aria-label": "Owner panel" }, h("div", { class: "side-head" }, h("span", { class: "side-title" }, "Owner panel"), toggle, closeBtn), groups);
+  const nav = h("nav", { class: "owner-side", id: "owner-side", "aria-label": view.title }, h("div", { class: "side-head" }, h("span", { class: "side-title" }, view.title), toggle, closeBtn), groups);
   nav.addEventListener("click", e => { if (e.target.closest("a")) setDrawer(false); });
   nav.addEventListener("keydown", e => { if (e.key === "Escape" && shell.dataset.drawer === "open") { e.preventDefault(); setDrawer(false, true); } });
-  const title = TAB_LABEL[section] || "Owner panel";
+  const title = view.labels[section] || TAB_LABEL[section] || view.title;
   shell.append(nav, backdrop, h("div", { class: "owner-main" },
     h("div", { class: "owner-bar" }, menuBtn),
-    h("header", { class: "owner-head" }, h("p", { class: "eyebrow" }, "Owner panel"), h("h1", {}, title)),
+    h("header", { class: "owner-head" }, h("p", { class: "eyebrow" }, view.title), h("h1", {}, title)),
     body));
   return shell;
 }
+/* What each staff designation sees. The Worker enforces the same limits; this only decides which links to draw. */
+const STAFF_VIEWS = {
+  moderator: { title: "Moderator panel", sections: ["reports", "support"], labels: { support: "Disputes" }, notice: "You can review reports, moderate products and handle order disputes. Everything else is reserved for the Platform Owner." },
+  customer_support: { title: "Support panel", sections: ["support"], labels: { support: "Support Requests" }, notice: "You can answer support requests and appeals and take live support chats. Everything else is reserved for the Platform Owner." }
+};
 export async function ownerPage(show, section = "overview") {
-  if (state.me?.role !== "platform_owner") return show(h("div", { class: "section stack narrow" }, h("h1", {}, "Not available"), h("p", { class: "muted" }, "This area is only for the Platform Owner."), h("a", { class: "button", href: "/" }, "Back to marketplace")));
+  const isOwner = state.me?.role === "platform_owner", ps = state.platformStaff, sv = !isOwner && ps ? STAFF_VIEWS[ps.designation] : null;
+  if (!isOwner && !sv) return show(h("div", { class: "section stack narrow" }, h("h1", {}, "Not available"), h("p", { class: "muted" }, "This area is only for the Platform Owner and RoShop staff."), h("a", { class: "button", href: "/" }, "Back to marketplace")));
+  if (sv && !sv.sections.includes(section)) return go(`/owner/${sv.sections[0]}`, true);
+  const view = sv ? { title: sv.title, labels: sv.labels, groups: [[ps.label, sv.sections.map(k => [k, k === "reports" ? "flag" : "support"])]] } : undefined;
   const body = h("div", { class: "stack" }, loading());
-  show(ownerShell(section, body));
-  const fn = { overview: oOverview, applications: oApplications, shops: oShops, customers: () => oUsers("customer"), owners: () => oUsers("shop_owner"), orders: oOrders, promos: oPromos, announcement: oAnnouncement, entitlements: oEntitlements, premium: oPremium, reports: oReports, support: oSupport, settings: oSettings, audit: oAudit }[section];
-  if (!fn) return body.replaceChildren(empty("Unknown section."));
-  try { body.replaceChildren(await fn()); } catch (e) { body.replaceChildren(errorPanel(e, () => state.render())); }
+  show(ownerShell(section, body, view));
+  const fn = { overview: oOverview, applications: oApplications, shops: oShops, customers: () => oUsers("customer"), owners: () => oUsers("shop_owner"), orders: oOrders, promos: oPromos, announcement: oAnnouncement, entitlements: oEntitlements, premium: oPremium, reports: oReports, support: oSupport, staff: oStaff, settings: oSettings, audit: oAudit }[section];
+  if (!fn || (sv && !sv.sections.includes(section))) return body.replaceChildren(empty("Unknown section."));
+  const lead = sv ? [h("div", { class: "notice small" }, sv.notice)] : [];
+  try { body.replaceChildren(...lead, await fn()); } catch (e) { body.replaceChildren(errorPanel(e, () => state.render())); }
 }
 async function oOverview() {
   const o = await api("/api/admin/overview");
@@ -850,9 +860,107 @@ async function oReports() {
     reports.length ? reports.map(r => h("article", { class: "item" }, h("div", { class: "row between" }, h("b", {}, `${r.reference} — ${r.target_type}: ${r.target_name || "removed"}`), statusBadge(r.status)), h("div", { class: "muted small" }, `${label(r.category)} · by ${r.reporter} · ${date(r.created_at)}`), h("p", {}, r.description), r.internal_note && h("div", { class: "notice small" }, r.internal_note),
       ["submitted", "under_review"].includes(r.status) && h("div", { class: "row" }, r.status === "submitted" && rv(r, "under_review"), rv(r, "actioned"), rv(r, "dismissed")))) : empty("No reports."));
 }
+/* ---- Staff Management (Platform Owner only). The Worker re-checks the owner role on every call; nothing here grants access. ---- */
+const PERM_TEXT = { reports: "review reports", moderation: "hide or restore products", disputes: "handle order disputes", support_requests: "answer support requests and appeals", live_support: "take live support chats" };
+async function oStaff() {
+  if (state.me?.role !== "platform_owner") return empty("Only the Platform Owner can manage staff.");
+  const { staff, designations } = await api("/api/admin/staff");
+  const info = Object.fromEntries(designations.map(d => [d.key, d]));
+  /* Runs one change: disables the row's controls so a double tap cannot send it twice, then refreshes. */
+  const run = (controls, fn, ok) => async () => {
+    if (controls.some(c => c.disabled)) return;
+    controls.forEach(c => { c.disabled = true; });
+    try { await fn(); toast(ok); state.render(); }
+    catch (e) { toast(e.message, true); controls.forEach(c => { c.disabled = false; }); }
+  };
+  const addForm = form([
+    { name: "username", label: "Account username", required: true, hint: "The exact username of an existing account. They are notified and can use the Staff panel right away.", attrs: { autocomplete: "off", autocapitalize: "none", autocorrect: "off", spellcheck: "false", maxlength: "24", minlength: "6", pattern: "[A-Za-z0-9_-]{6,24}" } },
+    { name: "designation", label: "Designation", type: "select", value: "customer_support", options: designations.map(d => [d.key, d.label]) }
+  ], "Add to staff", async (d, msg, f) => {
+    const username = String(d.username || "").trim();
+    if (!/^[A-Za-z0-9_-]{6,24}$/.test(username)) throw new Error("Usernames are 6-24 characters: letters, numbers, underscores (_) or hyphens (-).");
+    await api("/api/admin/staff", { method: "POST", body: { username, designation: d.designation } });
+    toast(`${username} was added as ${info[d.designation]?.label || "staff"}.`); state.render();
+  }, { class: "panel stack" });
+  const row = m => {
+    const pick = h("select", { "aria-label": `Designation for ${m.username}` }, designations.map(d => h("option", { value: d.key, selected: d.key === m.designation }, d.label)));
+    const toggle = h("button", { class: "button sm ghost", type: "button" }, m.status === "active" ? "Disable" : "Enable");
+    const del = h("button", { class: "button sm danger", type: "button" }, "Remove");
+    const all = [pick, toggle, del];
+    pick.addEventListener("change", () => {
+      if (pick.value === m.designation) return;
+      if (!confirm(`Change ${m.username} to ${info[pick.value].label}? Their access changes immediately.`)) { pick.value = m.designation; return; }
+      run(all, () => api(`/api/admin/staff/${m.id}`, { method: "PATCH", body: { designation: pick.value } }), "Designation updated.")();
+    });
+    toggle.addEventListener("click", run(all, () => api(`/api/admin/staff/${m.id}`, { method: "PATCH", body: { status: m.status === "active" ? "disabled" : "active" } }), m.status === "active" ? "Access disabled." : "Access enabled."));
+    del.addEventListener("click", () => {
+      if (!confirm(`Remove ${m.username} from staff? They lose all staff access immediately. Their account stays as it is.`)) return;
+      run(all, () => api(`/api/admin/staff/${m.id}`, { method: "DELETE" }), "Staff access removed.")();
+    });
+    return { cells: [h("div", {}, h("b", {}, m.username), h("div", { class: "muted small" }, m.uid)),
+      h("div", { class: "stack" }, h("span", { class: "badge " + (m.designation === "moderator" ? "warn" : "ok") }, info[m.designation]?.label || m.designation), pick),
+      h("span", { class: "row" }, statusBadge(m.status), m.accountStatus !== "active" ? h("span", { class: "badge bad" }, "Account " + m.accountStatus) : null),
+      h("div", { class: "small" }, `Added ${date(m.assignedAt)}${m.assignedBy ? " by " + m.assignedBy : ""}`, h("div", { class: "muted" }, `Updated ${date(m.updatedAt)}`))],
+      actions: [toggle, del] };
+  };
+  return h("div", { class: "stack" },
+    h("div", { class: "notice small" }, "You are the Platform Owner: you keep full access and are the only person who can add, change, disable or remove staff. Staff can never manage other staff."),
+    h("div", { class: "stats" }, ...designations.map(d => h("div", { class: "stat" }, h("div", {}, h("b", {}, String(staff.filter(s => s.designation === d.key && s.status === "active").length)), h("span", {}, `Active · ${d.label}`))))),
+    h("section", { class: "ws-card stack" }, h("h2", {}, "Designations"),
+      ...designations.map(d => h("p", { class: "small" }, h("b", {}, d.label + ": "), d.permissions.map(p => PERM_TEXT[p] || p).join(", ") + "."))),
+    h("section", { class: "ws-card stack" }, h("h2", {}, "Add staff"), addForm),
+    h("section", { class: "ws-card stack" }, h("h2", {}, `Staff roster (${staff.length})`),
+      dataTable(["Staff", "Designation", "Status", "Assigned"], staff.map(row), "No staff yet. Add an account above to give it the Moderator or Customer Support designation.")));
+}
+/* ---- Live support: waiting chats (Platform Owner and Customer Support) and availability settings (Platform Owner only). ---- */
+const DAY_NAMES = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
+async function liveSupportPanel() {
+  const owner = state.me?.role === "platform_owner";
+  if (!owner && !state.platformStaff?.permissions?.includes("live_support")) return null;
+  const queueBox = h("div", { class: "stack" }), card = h("section", { class: "ws-card ls-card" }, h("div", { class: "row between" }, h("h2", {}, "Live chats")));
+  const refresh = h("button", { class: "button sm ghost", type: "button" }, "Refresh");
+  card.firstChild.append(refresh); card.append(queueBox);
+  const since = t => { const m = Math.max(0, Math.round((Date.now() - t) / 60000)); return m < 1 ? "just now" : m + " min ago"; };
+  async function loadQueue() {
+    try {
+      const { chats, liveAvailable } = await api("/api/admin/support-live/queue");
+      queueBox.replaceChildren(!liveAvailable ? empty("Live chat is not available on this deployment.") : chats.length ? chats.map(c => h("div", { class: "ls-row" },
+        h("div", {}, h("b", {}, c.customer || "Customer"), h("div", { class: "muted small" }, `Started ${since(c.createdAt)}${c.agent ? " · " + c.agent : ""}`)),
+        h("span", { class: "row" }, statusBadge(c.status === "active" ? "processing" : "pending"), h("button", { class: "button sm", type: "button", onclick: () => openAgentChat(c.id, c.customer) }, c.status === "active" ? "Open" : "Join chat")))) : empty("No one is waiting right now."));
+    } catch (e) { queueBox.replaceChildren(h("div", { class: "notice err" }, e.message)); }
+  }
+  refresh.addEventListener("click", loadQueue); await loadQueue();
+  const timer = setInterval(() => { if (!card.isConnected) clearInterval(timer); else loadQueue(); }, 10000);
+  if (!owner) return card;
+
+  let s; try { s = await api("/api/admin/support-settings"); } catch (e) { return h("div", { class: "stack" }, card, h("div", { class: "notice err" }, e.message)); }
+  const cfg = s.config;
+  const live = h("input", { type: "checkbox", checked: cfg.liveEnabled }), away = h("input", { type: "checkbox", checked: cfg.requestsWhileAway });
+  const override = h("select", { "aria-label": "Availability" }, [["auto", "Follow the schedule"], ["available", "Always available"], ["away", "Always away"]].map(([v, l]) => h("option", { value: v, selected: v === cfg.override }, l)));
+  const msg = h("textarea", { maxlength: "500", rows: "3", "aria-label": "Away message" }, cfg.awayMessage);
+  const days = cfg.days.map(d => ({ on: h("input", { type: "checkbox", checked: d.on }), from: h("input", { type: "time", value: d.from, required: true }), to: h("input", { type: "time", value: d.to, required: true }) }));
+  const save = h("button", { class: "button", type: "submit" }, "Save support settings"), out = h("p", { class: "form-msg", role: "status" });
+  const f = h("form", { class: "stack", onsubmit: async e => {
+    e.preventDefault(); if (save.disabled) return; save.disabled = true; out.className = "form-msg"; out.textContent = "";
+    try {
+      await api("/api/admin/support-settings", { method: "PUT", body: { liveEnabled: live.checked, requestsWhileAway: away.checked, override: override.value, awayMessage: msg.value.trim(),
+        tzOffsetMin: -new Date().getTimezoneOffset(), days: days.map(d => ({ on: d.on.checked, from: d.from.value, to: d.to.value })) } });
+      out.className = "form-msg good"; out.textContent = "Saved."; toast("Support settings saved.");
+    } catch (er) { out.className = "form-msg err"; out.textContent = er.message; }
+    finally { save.disabled = false; }
+  } },
+    h("label", { class: "check" }, live, "Enable Live Support (customers can start a live chat while you are available)"),
+    h("label", { class: "field" }, "Availability", override),
+    h("label", { class: "check" }, away, "Allow Support Requests While Away"),
+    h("label", { class: "field" }, "Away message", msg),
+    h("fieldset", { class: "field" }, h("legend", {}, "Weekly schedule (your local time)"), h("div", { class: "ls-days" }, days.map((d, i) => h("div", { class: "ls-day" }, h("label", {}, d.on, DAY_NAMES[i]), d.from, d.to)))),
+    save, out);
+  const settings = h("section", { class: "ws-card ls-card" }, h("h2", {}, "Live support settings"), h("p", { class: "muted small" }, `Right now: ${s.onlineNow ? "Online" : "Away"}${s.liveAvailable ? "" : " · live chat is not available on this deployment"}.`), f);
+  return h("div", { class: "stack" }, card, settings);
+}
 async function oSupport() {
   const { requests } = await api("/api/admin/support");
   const rv = (q, status) => h("button", { class: "button sm ghost", onclick: act(async () => { const note = status === "in_review" ? "" : prompt("Message to the user (they can see this):") || ""; await api(`/api/admin/support/${q.id}/respond`, { method: "POST", body: { status, note } }); }, "Updated.") }, label(status));
-  return h("div", { class: "stack" }, requests.length ? requests.map(q => h("article", { class: "item" }, h("div", { class: "row between" }, h("b", {}, `${q.reference} — ${label(q.kind)}`), statusBadge(q.status)), h("div", { class: "muted small" }, `${q.username}${q.order_reference ? " · order " + q.order_reference : ""}${q.shop_name ? " · shop " + q.shop_name : ""} · ${date(q.created_at)}`), h("b", {}, q.subject), h("p", {}, q.message), q.staff_note && h("div", { class: "notice small" }, q.staff_note),
+  return h("div", { class: "stack" }, await liveSupportPanel(), requests.length ? requests.map(q => h("article", { class: "item" }, h("div", { class: "row between" }, h("b", {}, `${q.reference} — ${label(q.kind)}`), statusBadge(q.status)), h("div", { class: "muted small" }, `${q.username}${q.order_reference ? " · order " + q.order_reference : ""}${q.shop_name ? " · shop " + q.shop_name : ""} · ${date(q.created_at)}`), h("b", {}, q.subject), h("p", {}, q.message), q.staff_note && h("div", { class: "notice small" }, q.staff_note),
     ["open", "in_review"].includes(q.status) && h("div", { class: "row" }, q.status === "open" && rv(q, "in_review"), rv(q, "resolved"), rv(q, "closed")))) : empty("No support requests."));
 }

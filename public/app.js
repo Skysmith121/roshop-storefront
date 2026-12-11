@@ -8,7 +8,8 @@ import { cart, buildGroup, cartPage } from "./checkout.js";
 import { secureCheckoutPage } from "./secure-checkout.js";
 import { qrPanel, clearPayUi, prunePayUi } from "./qr.js";
 import { premiumPage, checkoutPage, premiumOrdersView, ordersSwitch } from "./premium.js";
-import { mountWidget, helpPage } from "./assistant/core/index.js";
+import { mountWidget } from "./assistant/core/index.js";
+import { helpPage } from "./help-hub.js";
 import { officialContact } from "./official-contact/contact.js";
 import { STEPS, CATS as ASSIST_CATS, validateAnswer, showAnswer } from "./assistant/applications/steps.js";
 import { setChildren } from "./dom-safe.js";
@@ -45,7 +46,7 @@ const dockObserver = typeof ResizeObserver === "function" ? new ResizeObserver(s
 /* ---------- nav ---------- */
 /* Header: brand, search, bell and account pill in the top bar; Home / Shop / Support / More in the pill bar; the account dropdown (#nav) groups
    Customer data, then Shop / Marketplace, then Miscellaneous with Log Out last. The builders live in nav.js. */
-const logout = async () => { await api("/api/auth/logout", { method: "POST", body: {} }); state.me = null; state.staff = null; go("/"); };
+const logout = async () => { await api("/api/auth/logout", { method: "POST", body: {} }); state.me = null; state.staff = null; state.platformStaff = null; go("/"); };
 // "Shop" jumps to the shop directory: on the landing page it scrolls there, from anywhere else it opens the landing page and then scrolls (see home()).
 const goShop = e => {
   e.preventDefault();
@@ -53,7 +54,7 @@ const goShop = e => {
   state.pendingShops = true; go("/");
 };
 function renderNav() {
-  const me = state.me, ctx = { me, path: location.pathname, unread: state.unread || 0, cartCount: cart.count(), staff: state.staff, onLogout: logout, onShop: goShop };
+  const me = state.me, ctx = { me, path: location.pathname, unread: state.unread || 0, cartCount: cart.count(), staff: state.staff, platformStaff: state.platformStaff, onLogout: logout, onShop: goShop };
   document.querySelector("#nav").replaceChildren(...buildAccountMenu(ctx));
   document.querySelector("#nav").classList.remove("open");
   const btn = document.querySelector("#menu-btn");
@@ -102,7 +103,7 @@ async function refreshUnread() {
 }
 state.refreshUnread = refreshUnread;
 
-async function loadMe() { try { const r = await api("/api/auth/me"); state.me = r.user; state.staff = r.staff || null; } catch { state.me = null; state.staff = null; } }
+async function loadMe() { try { const r = await api("/api/auth/me"); state.me = r.user; state.staff = r.staff || null; state.platformStaff = r.platformStaff || null; } catch { state.me = null; state.staff = null; state.platformStaff = null; } }
 state.refreshMe = async () => { await loadMe(); renderNav(); };
 
 /* ---------- router ---------- */
@@ -513,7 +514,7 @@ async function accountPage() {
     robloxUsernamePanel(),
     shops.shops.length ? h("section", { class: "stack" }, h("h2", {}, "Your shops"), shops.shops.map(s => h("div", { class: "item row between" }, h("span", {}, s.name, " ", statusBadge(s.status)), h("a", { class: "button sm", href: `/dashboard/${s.id}` }, "Open dashboard")))) : null,
     h("section", { class: "stack" }, h("h2", {}, "Shop applications"), apps.applications.length ? apps.applications.map(appItem) : empty("You have not applied for a shop yet."), h("a", { class: "button ghost", href: "/apply" }, "Start a new application")),
-    h("button", { class: "button ghost", onclick: async () => { await api("/api/auth/logout", { method: "POST", body: {} }); state.me = null; state.staff = null; go("/"); } }, "Log out")));
+    h("button", { class: "button ghost", onclick: async () => { await api("/api/auth/logout", { method: "POST", body: {} }); state.me = null; state.staff = null; state.platformStaff = null; go("/"); } }, "Log out")));
 }
 
 /* ---------- built-in rule-based application assistant (no external AI) ---------- */
