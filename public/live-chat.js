@@ -1,7 +1,11 @@
-// Live human support, client side: shared icons and mascot, the modal shell, and the ephemeral text-only chat panel.
-// Used by the Help page (customer) and the Support section of the staff / owner panel (agent).
+// Live human support, client side: shared icons and mascot, the modal shell, and the entry points into a live chat.
+// The chat itself no longer lives in a small dialog: a started or resumed chat opens in the dedicated full-size secured session view
+// (/support/session/<id>, see support-session.js) for both the customer (Help page) and the agent (Support section of the staff / owner panel).
 // Every string from the server is inserted with textContent through h(); nothing here uses innerHTML.
-import { h, api, state, toast } from "./core.js";
+import { h, api, state, toast, go } from "./core.js";
+
+/** The dedicated full-size session route. Access is enforced by the Worker: only the session's customer and the agent handling it. */
+export const supportSessionPath = id => "/support/session/" + id;
 
 const NS = "http://www.w3.org/2000/svg";
 const PATHS = {
@@ -22,7 +26,9 @@ const PATHS = {
   back: ["M19 12H5", "M11 6l-6 6 6 6"],
   arrow: ["M5 12h14", "M13 6l6 6-6 6"],
   close: ["M6 6l12 12M18 6L6 18"],
-  info: ["M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18z", "M12 11v5", "M12 7.8v.1"]
+  info: ["M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18z", "M12 11v5", "M12 7.8v.1"],
+  image: ["M4 5h16v14H4z", "M4 16l5-5 4 4 3-3 4 4", "M9 9.5h.01"],
+  download: ["M12 4v11", "M7 11l5 5 5-5", "M5 20h14"]
 };
 export function ico(name, cls = "ico") {
   const s = document.createElementNS(NS, "svg");
@@ -77,98 +83,22 @@ export function openModal(content, { label, onClose } = {}) {
   return { close, box };
 }
 
-const wsUrl = path => `${location.protocol === "https:" ? "wss:" : "ws:"}//${location.host}${path}`;
-const clock = t => new Date(t).toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" });
-
-/**
- * One live chat. role "customer" talks to /api/support-live/sessions/<id>/live, role "agent" to /api/admin/support-live/sessions/<id>/live.
- * Text only. Nothing is stored in the browser either: when the chat ends the log is just left on screen until the panel closes.
- * Returns { root, dispose }.
- */
-export function liveChat({ id, role, onEnded }) {
-  const base = role === "agent" ? `/api/admin/support-live/sessions/${id}` : `/api/support-live/sessions/${id}`;
-  const status = h("p", { class: "lc-status", role: "status" }, "Connecting…");
-  const log = h("div", { class: "lc-log", role: "log", "aria-live": "polite", tabindex: "0" });
-  const input = h("input", { class: "lc-input", maxlength: "500", autocomplete: "off", placeholder: "Type a message…", "aria-label": "Message", disabled: true });
-  const sendBtn = h("button", { class: "lc-send", type: "submit", "aria-label": "Send message", disabled: true }, ico("plane"));
-  const endBtn = h("button", { class: "button sm ghost", type: "button" }, "End chat");
-  const form = h("form", { class: "lc-form" }, input, sendBtn);
-  const root = h("div", { class: "lc" }, status, log, form, h("div", { class: "lc-foot" }, h("small", { class: "muted" }, "Text only. Nothing is saved after the chat ends."), endBtn));
-  let ws = null, over = false, tries = 0, ping = null, canSend = false;
-  const pending = new Map();
-
-  const setSend = on => { canSend = on; input.disabled = !on; sendBtn.disabled = !on; };
-  const bubble = (m, mine) => {
-    const b = h("div", { class: "lc-msg " + (mine ? "me" : "them") }, h("span", { class: "lc-name" }, mine ? "You" : m.name || "Support"), h("span", { class: "lc-text" }, m.text), h("time", { class: "lc-time" }, m.at ? clock(m.at) : ""));
-    log.append(b); log.scrollTop = log.scrollHeight; return b;
-  };
-  const note = text => { log.append(h("div", { class: "lc-note" }, text)); log.scrollTop = log.scrollHeight; };
-  const finish = text => {
-    if (over) return; over = true; setSend(false); clearInterval(ping);
-    note(text || "The chat has ended."); status.textContent = "Chat ended.";
-    try { ws?.close(1000, "done"); } catch { /* closed */ }
-    endBtn.hidden = true; onEnded?.();
-  };
-
-  function connect() {
-    try { ws = new WebSocket(wsUrl(base + "/live")); } catch { status.textContent = "Could not connect."; return; }
-    ws.addEventListener("open", () => { tries = 0; clearInterval(ping); ping = setInterval(() => { try { if (ws.readyState === 1) ws.send("ping"); } catch { /* closing */ } }, 30000); });
-    ws.addEventListener("message", ev => {
-      let m; try { m = JSON.parse(ev.data); } catch { return; }          // "pong" keep-alives are not JSON
-      if (!m || typeof m !== "object") return;
-      if (m.t === "state") {
-        const active = m.status === "active";
-        status.textContent = role === "agent" ? `Chatting with ${m.customer || "customer"}` : active ? `Connected to RoShop Support${m.agent ? " · " + m.agent : ""}` : "Waiting for an agent to join…";
-        setSend(role === "agent" || active); if (!input.disabled) input.focus({ preventScroll: true });
-      } else if (m.t === "history" && Array.isArray(m.list)) { log.replaceChildren(); for (const x of m.list) bubble(x, x.from === role); }
-      else if (m.t === "msg" && m.m) bubble(m.m, false);
-      else if (m.t === "ack" && m.m) { pending.get(m.cid)?.remove(); pending.delete(m.cid); bubble(m.m, true); }
-      else if (m.t === "nack") { pending.get(m.cid)?.classList.add("failed"); pending.delete(m.cid); toast(String(m.text || "Message not sent."), true); }
-      else if (m.t === "notice" && m.text) note(String(m.text));
-      else if (m.t === "ended") finish(String(m.text || "The chat has ended."));
-    });
-    ws.addEventListener("close", ev => {
-      clearInterval(ping); if (over) return;
-      if (ev.code === 4300) return finish("The chat has ended.");
-      setSend(false);
-      if (++tries > 5) { status.textContent = "Connection lost."; return finish("The connection was lost. You can start a new chat."); }
-      status.textContent = "Reconnecting…"; setTimeout(() => { if (!over) connect(); }, Math.min(1000 * 2 ** tries, 8000));
-    });
-  }
-
-  form.addEventListener("submit", e => {
-    e.preventDefault();
-    const text = input.value.trim();
-    if (!text || !canSend || !ws || ws.readyState !== 1) return;
-    const cid = Math.random().toString(36).slice(2, 12);
-    pending.set(cid, bubble({ text, at: Date.now() }, true)); pending.get(cid).classList.add("pending");
-    try { ws.send(JSON.stringify({ t: "msg", cid, text })); } catch { toast("Not connected. Try again in a moment.", true); }
-    input.value = "";
-  });
-  endBtn.addEventListener("click", () => { if (!over && confirm("End this chat for everyone?")) { try { ws?.send(JSON.stringify({ t: "end" })); } catch { finish("The chat has ended."); } } });
-  connect();
-  return { root, dispose: () => { over = true; clearInterval(ping); try { ws?.close(1000, "left"); } catch { /* closed */ } } };
-}
-
-/** Agent: open a waiting or active chat from the queue. */
-export function openAgentChat(id, customer) {
-  const chat = liveChat({ id, role: "agent" });
-  return openModal(h("div", { class: "hm-body" }, h("h2", {}, "Live chat" + (customer ? " · " + customer : "")), chat.root), { label: "Live support chat", onClose: chat.dispose });
-}
+/** Agent: open (or return to) a waiting or active chat from the queue, in the full-size secured session view. */
+export function openAgentChat(id) { go(supportSessionPath(id)); }
 
 /** Customer: the "Connect with Human Support" dialog. onAssistant(askRequest) is called for "Back to Assistant" and for the away fallback. */
 export function openHumanSupport({ onAssistant } = {}) {
   const body = h("div", { class: "hm-body" });
-  let chat = null;
-  const m = openModal(body, { label: "Connect with Human Support", onClose: () => chat?.dispose() });
+  const m = openModal(body, { label: "Connect with Human Support" });
   const feature = (name, a, b) => h("li", {}, ico(name, "ico feat"), h("span", {}, a, b ? h("br") : null, b));
   const backBtn = h("button", { class: "button ghost hm-wide", type: "button", onclick: () => { m.close(); onAssistant?.(false); } }, ico("back"), "Back to Assistant");
   const frame = (statusNode, action) => body.replaceChildren(
     h("div", { class: "hm-hero" }, mascot("dots", "mascot hm-mascot"), h("div", {}, h("h2", { class: "hm-title" }, "Connect with ", h("span", { class: "grad" }, "Human Support")), h("p", { class: "muted" }, "You’re about to chat with a RoShop human support agent."))),
     statusNode,
-    h("ul", { class: "hm-feats" }, feature("bolt", "Get instant", "assistance"), feature("check", "Friendly &", "professional support"), feature("lock", "Text-only chat,", "nothing saved")),
-    action, h("p", { class: "hm-note" }, ico("info", "ico sm"), "No permanent chat transcript after the session ends."), backBtn);
-  const showChat = id => { chat = liveChat({ id, role: "customer", onEnded: () => {} }); body.replaceChildren(h("h2", { class: "hm-title sm" }, "Live chat with RoShop Support"), chat.root); };
+    h("ul", { class: "hm-feats" }, feature("bolt", "Get instant", "assistance"), feature("check", "Friendly &", "professional support"), feature("lock", "Secure chat & images,", "nothing saved")),
+    action, h("p", { class: "hm-note" }, ico("info", "ico sm"), "Opens a secured full-screen session. Nothing is saved after it ends."), backBtn);
+  // A live chat never stays in this small dialog: it opens in the dedicated full-size secured session view.
+  const showChat = id => { m.close(); go(supportSessionPath(id)); };
 
   (async () => {
     body.replaceChildren(h("div", { class: "loading" }, h("span", { class: "spinner" }), "Checking support availability…"));

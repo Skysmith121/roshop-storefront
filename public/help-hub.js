@@ -6,6 +6,7 @@
 import { h, api, go, state } from "./core.js";
 import { newAssistant, runDeepLink } from "./assistant/core/index.js";
 import { ico, mascot, openHumanSupport } from "./live-chat.js";
+import { mountCustomerBanner } from "./support-session.js";
 
 // [url slug, assistant module id, icon, title]. Slugs are what the hub links to; the module ids and the aliases below keep every older link working.
 const TOPICS = [
@@ -47,8 +48,10 @@ function hubView(show) {
   const send = h("button", { class: "help-send", type: "submit", "aria-label": "Send" }, ico("plane"));
   const askForm = h("form", { class: "help-ask", onsubmit: e => { e.preventDefault(); const v = input.value.trim(); if (!v) return; state.helpStart = { ask: v }; go(topicHref(ASK.slug)); } }, input, send);
 
+  const liveSlot = h("div", { class: "ss-slot" });   // "Active Live Support Session" banner, filled only when this account has a chat still open
   show(h("div", { class: "section help-hub" },
     h("a", { class: "help-back", href: "/" }, ico("back"), "Back to Home"),
+    liveSlot,
     h("header", { class: "help-top" }, h("h1", {}, "Help & assistant"), h("p", { class: "muted" }, "Ask a question or pick a topic. Everything here is rule-based and runs on this site only.")),
     h("section", { class: "help-card" },
       h("div", { class: "help-intro" }, mascot("q"), h("div", {}, h("div", { class: "row help-name" }, h("h2", {}, "RoShop Assistant"), h("span", { class: "help-online" }, h("i", { "aria-hidden": "true" }), "Online")), h("p", {}, "Hi! I’m your RoShop Assistant. How can I help you today?"))),
@@ -58,6 +61,7 @@ function hubView(show) {
       askForm),
     docsLine()));
 
+  mountCustomerBanner(liveSlot);
   // Whether people are around right now; only changes the one line under "Need Human Support?".
   api("/api/support-live/status").then(s => { humanSub.textContent = s.online ? "Our team is online now. Chat live for more complex issues." : "Our team is away. You can still send a support request."; }).catch(() => {});
 }
@@ -73,8 +77,10 @@ function topicView(show, topic, params, isDeepLink) {
   const hubLink = h("a", { class: "chip", href: "/help" }, "All topics");
   const quick = h("div", { class: "help-quick", role: "group", "aria-label": "Quick actions" }, topic.id && restart, hubLink);
 
+  const liveSlot = h("div", { class: "ss-slot" });
   show(h("div", { class: "section help-hub help-focus" },
     h("a", { class: "help-back", href: "/help" }, ico("back"), "Back to Topics"),
+    liveSlot,
     h("header", { class: "help-topic-head" },
       h("span", { class: "help-topic-badge", "aria-hidden": "true" }, ico(topic.ic, "ico lg")),
       h("div", {}, h("h1", {}, topic.title), h("p", { class: "muted" }, "RoShop Assistant · rule-based, runs on this site only")),
@@ -82,6 +88,7 @@ function topicView(show, topic, params, isDeepLink) {
     h("section", { class: "help-convo panel", "aria-label": topic.title + " conversation" }, quick, a.root),
     docsLine()));
 
+  mountCustomerBanner(liveSlot);
   function rerun() { a.runModule(topic.id); a.focus(); }
   // Hand-off from the hub first, then ?report= / ?order= / ?track= deep links, then the topic's own flow. A free question (ask) starts from the assistant's menu.
   if (start?.module) a.runModule(start.module, start.arg);

@@ -18,6 +18,7 @@ import { legalPage } from "./legal.js";
 import { robloxUsernamePanel } from "./roblox-username.js";
 import { loadShopServices } from "./services-shop.js";
 import { orderSessionPage, stopOrderSession } from "./order-session.js";
+import { supportSessionPage, stopSupportSession } from "./support-session.js";
 import { buildAccountMenu, buildAccountPill, buildBell, buildPillNav } from "./nav.js";
 
 const app = document.querySelector("#app");
@@ -110,13 +111,14 @@ state.refreshMe = async () => { await loadMe(); renderNav(); };
 const routes = [
   [/^\/$/, home], [/^\/shop\/(RS[A-Z0-9]{10})$/, shopPage], [/^\/shop\/(RS[A-Z0-9]{10})\/secure_checkout$/, uid => secureCheckoutPage(show, uid)], [/^\/profile\/(.+)$/, profilePage],
   [/^\/login$/, loginPage], [/^\/register$/, registerPage], [/^\/recover$/, recoverPage], [/^\/account$/, accountPage],
-  [/^\/apply(?:\/(APP-[A-Z0-9]+))?$/, applyPage], [/^\/orders$/, ordersPage], [/^\/orders\/(ord_[A-Za-z0-9]{8,64})$/, id => orderSessionPage(show, id)], [/^\/premium$/, () => premiumPage(show)], [/^\/premium\/checkout\/(pcs_[a-f0-9]{32})$/, sid => checkoutPage(show, sid)], [/^\/notifications$/, () => state.me ? notificationsPage(show) : needLogin()], [/^\/cart$/, () => cartPage(show)], [/^\/help$/, () => helpPage(show)], [/^\/setup$/, setupPage],
+  [/^\/apply(?:\/(APP-[A-Z0-9]+))?$/, applyPage], [/^\/orders$/, ordersPage], [/^\/orders\/(ord_[A-Za-z0-9]{8,64})$/, id => orderSessionPage(show, id)], [/^\/premium$/, () => premiumPage(show)], [/^\/premium\/checkout\/(pcs_[a-f0-9]{32})$/, sid => checkoutPage(show, sid)], [/^\/notifications$/, () => state.me ? notificationsPage(show) : needLogin()], [/^\/cart$/, () => cartPage(show)], [/^\/help$/, () => helpPage(show)], [/^\/support\/session\/(lcs_[a-f0-9]{32})$/, sid => supportSessionPage(show, sid)], [/^\/setup$/, setupPage],
   // Documentation, Terms of Use and Privacy Policy (content in legal-docs.js, legal-terms.js, legal-privacy.js; the longer names are accepted too).
   [/^\/(?:docs|documentation)$/, () => legalPage(show, "docs")], [/^\/(?:terms|terms-of-use)$/, () => legalPage(show, "terms")], [/^\/(?:privacy|privacy-policy)$/, () => legalPage(show, "privacy")],
   [/^\/dashboard(?:\/([^/]+))?(?:\/([a-z]+))?$/, (a, b) => dashboardPage(show, a, b)], [/^\/owner(?:\/([a-z]+))?$/, a => ownerPage(show, a)], [/^\/staff(?:\/([^/]+))?(?:\/([a-z]+))?$/, (a, b) => staffPage(show, a, b)]
 ];
 state.render = async () => {
   stopOrderSession();   // leaving an order session closes its live connection and timers
+  stopSupportSession(); // leaving the secured support session view closes its connection (the chat itself stays open on the server)
   renderNav(); refreshUnread(); show(loading()); syncDock(); window.scrollTo(0, 0); document.title = "RoShop StoreFront";
   const path = location.pathname.replace(/\/+$/, "") || "/";
   for (const [re, fn] of routes) {

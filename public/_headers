@@ -7,3 +7,7 @@
 /premium/checkout/*
   X-Robots-Tag: noindex, nofollow, noarchive
   Cache-Control: no-store
+
+/support/session/*
+  X-Robots-Tag: noindex, nofollow, noarchive
+  Cache-Control: no-store
