@@ -5,7 +5,7 @@ import { robloxGet } from "./roblox-http";
 import { cleanLine, safeHttpsUrl } from "./roblox-parse";
 import { lookupRobloxExperience } from "./roblox-experiences";
 import { ownedShop, publicShopByUid, shopNotFound } from "./shop-owner-gate";
-import { estimateGamepassPriceMinor, readGiftingSettings } from "./gifting-pricing";
+import { gamepassPriceMinor, readGamepassPricing, readGiftingSettings } from "./gifting-pricing";
 
 export interface Gamepass { passId: string; name: string; robuxPrice: number; iconUrl: string | null; }
 type Result = { ok: true; passes: Gamepass[]; truncated: boolean } | { ok: false };
@@ -54,8 +54,9 @@ export async function publicGamepasses(env: Env, shopUid: string, experienceId: 
   const s = await readGiftingSettings(env, shop.id);
   const f = s.enabled ? await experiencePasses(env, shop.id, experienceId) : null;
   if (!f) return error("That game is not offered by this shop.", 404);
+  const pricing = await readGamepassPricing(env, shop.id);
   if (!f.result.ok) return error("Gamepasses could not be loaded from Roblox. Try again shortly.", 503);
-  return json({ truncated: f.result.truncated, items: f.result.passes.map(p => ({ id: `gp:${experienceId}:${p.passId}`, kind: "gamepass", name: p.name, description: "", robuxPrice: p.robuxPrice, iconUrl: p.iconUrl, estimatedPriceMinor: estimateGamepassPriceMinor(p.robuxPrice, s.rateMinorPer1000Robux), live: true })) });
+  return json({ truncated: f.result.truncated, items: f.result.passes.map(p => ({ id: `gp:${experienceId}:${p.passId}`, kind: "gamepass", name: p.name, description: "", robuxPrice: p.robuxPrice, iconUrl: p.iconUrl, estimatedPriceMinor: gamepassPriceMinor(p.passId, p.robuxPrice, s.rateMinorPer1000Robux, pricing), live: true })) });
 }
 
 export async function ownerRefreshGamepasses(request: Request, env: Env, user: AuthUser, shopId: string, experienceId: string) {
@@ -66,4 +67,13 @@ export async function ownerRefreshGamepasses(request: Request, env: Env, user: A
   if (!f) return error("Switch this game on before refreshing it.", 404);
   if (!f.result.ok) return error("Roblox could not be reached. Try again shortly.", 503);
   return json({ ok: true, count: f.result.passes.length });
+}
+
+/** GET /api/shops/:shopId/experiences/:experienceId/gamepasses. The on-sale gamepasses of one of the shop's live games, for the owner's Gamepass Listings. */
+export async function ownerListGamepasses(env: Env, user: AuthUser, shopId: string, experienceId: string) {
+  if (!await ownedShop(env, user, shopId, false)) return shopNotFound();
+  const f = await experiencePasses(env, shopId, experienceId);
+  if (!f) return error("Switch this game on to see its gamepasses.", 404);
+  if (!f.result.ok) return error("Gamepasses could not be loaded from Roblox. Try again shortly.", 503);
+  return json({ truncated: f.result.truncated, items: f.result.passes.map(p => ({ passId: p.passId, name: p.name, robuxPrice: p.robuxPrice, iconUrl: p.iconUrl })) });
 }

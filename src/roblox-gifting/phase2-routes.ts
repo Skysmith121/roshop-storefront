@@ -1,6 +1,6 @@
 import type { AuthUser, Env } from "../types";
 import { error, assertSameOrigin } from "../security";
-import { publicGamepasses, ownerRefreshGamepasses } from "./gamepasses";
+import { publicGamepasses, ownerRefreshGamepasses, ownerListGamepasses } from "./gamepasses";
 import { publicExperiences } from "./experience-public";
 import { ownerListExperiences } from "./experience-owner-read";
 import { createExperience, deleteExperience, reorderExperiences, updateExperience } from "./experience-owner-write";
@@ -51,6 +51,7 @@ export async function handleShopServicesOwnerRoute(request: Request, env: Env, u
   if (seg[0] !== "api" || seg[1] !== "shops" || !seg[2] || seg[2] === "mine") return null;
   const shopId = seg[2], area = seg[3], n = seg.length;
   if (area === "experiences" && seg.length === 6 && seg[5] === "gamepasses" && method === "POST") return ownerRefreshGamepasses(request, env, user, shopId, seg[4]);
+  if (area === "experiences" && seg.length === 6 && seg[5] === "gamepasses" && method === "GET") return ownerListGamepasses(env, user, shopId, seg[4]);
   const isExperiences = area === "experiences" && n >= 4 && n <= 5;
   const isServices = area === "services" && n >= 5 && n <= 7 && (seg[4] === "robux-plus" || seg[4] === "in-game-gifting");
   if (!isExperiences && !isServices) return null;

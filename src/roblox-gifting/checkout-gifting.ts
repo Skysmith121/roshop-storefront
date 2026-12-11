@@ -1,7 +1,7 @@
 import type { Env } from "../types";
 import { getCustomerGiftItem } from "./gifting-public";
 import { experiencePasses } from "./gamepasses";
-import { estimateGamepassPriceMinor, readGiftingSettings } from "./gifting-pricing";
+import { gamepassPriceMinor, readGamepassPricing, readGiftingSettings } from "./gifting-pricing";
 
 async function livePass(env: Env, shopId: string, itemId: string) {
   const [, expId, passId] = itemId.split(":");
@@ -9,7 +9,7 @@ async function livePass(env: Env, shopId: string, itemId: string) {
   const f = settings.enabled && expId ? await experiencePasses(env, shopId, expId) : null;
   const p = f?.result.ok ? f.result.passes.find(x => x.passId === passId) : undefined;
   if (!f || !p) return null;
-  return { item: { id: itemId, kind: "gamepass" as const, name: p.name, description: "", robuxPrice: p.robuxPrice, estimatedPriceMinor: estimateGamepassPriceMinor(p.robuxPrice, settings.rateMinorPer1000Robux) },
+  return { item: { id: itemId, kind: "gamepass" as const, name: p.name, description: "", robuxPrice: p.robuxPrice, estimatedPriceMinor: gamepassPriceMinor(p.passId, p.robuxPrice, settings.rateMinorPer1000Robux, await readGamepassPricing(env, shopId)) },
     experience: { id: f.exp.id as string, title: f.exp.title as string }, settings, staffConfirmsFinalPrice: settings.pricingMode === "staff_confirmed" };
 }
 import { safeHttpsUrl } from "./roblox-parse";

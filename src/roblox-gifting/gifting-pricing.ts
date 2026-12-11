@@ -46,3 +46,44 @@ export async function readGiftingSettings(env: Env, shopId: string): Promise<Gif
     showRegionalPricingDisclaimer: !!r.show_regional_pricing_disclaimer, allowCustomGame: !!r.allow_custom_game, note: r.note ?? "",
   };
 }
+
+/**
+ * Gamepass pricing method, stored in the existing platform_settings table (one JSON row per shop, key "gifting_pricing:<shopId>"), so no table or column is added.
+ *   rate    (default, the behaviour before this setting existed) every gamepass costs Robux price x the shop's rate per Robux
+ *   custom  the owner sets a peso price per gamepass; a gamepass with no custom price yet cannot be ordered
+ * prices maps a Roblox gamepass ID to a price in centavos.
+ */
+export type PricingMethod = "custom" | "rate";
+export const PRICING_METHODS = ["custom", "rate"] as const;
+export interface GamepassPricing { method: PricingMethod; prices: Record<string, number>; }
+export const MAX_CUSTOM_GAMEPASS_PRICES = 2000;
+export const MAX_CUSTOM_PRICE_MINOR = 100_000_000;
+const pricingKey = (shopId: string) => `gifting_pricing:${shopId}`;
+
+export async function readGamepassPricing(env: Env, shopId: string): Promise<GamepassPricing> {
+  const r = await env.DB.prepare("SELECT value FROM platform_settings WHERE key=?").bind(pricingKey(shopId)).first<{ value: string }>();
+  const out: GamepassPricing = { method: "rate", prices: {} };
+  if (!r) return out;
+  try {
+    const v = JSON.parse(r.value);
+    if (v?.method === "custom") out.method = "custom";
+    if (v?.prices && typeof v.prices === "object") {
+      for (const [k, n] of Object.entries(v.prices)) {
+        if (/^\d{1,16}$/.test(k) && Number.isSafeInteger(n) && (n as number) >= 1 && (n as number) <= MAX_CUSTOM_PRICE_MINOR) out.prices[k] = n as number;
+      }
+    }
+  } catch { /* an unreadable row behaves like no row: rate-based pricing */ }
+  return out;
+}
+
+export async function writeGamepassPricing(env: Env, accountId: string, shopId: string, next: GamepassPricing): Promise<void> {
+  await env.DB.prepare(`INSERT INTO platform_settings(key,value,updated_by_account_id,updated_at) VALUES(?,?,?,datetime('now'))
+    ON CONFLICT(key) DO UPDATE SET value=excluded.value,updated_by_account_id=excluded.updated_by_account_id,updated_at=datetime('now')`)
+    .bind(pricingKey(shopId), JSON.stringify({ method: next.method, prices: next.prices }), accountId).run();
+}
+
+/** The one place a gamepass price is decided, used by the public list, checkout and the owner screen. Centavos, or null when the gamepass has no price yet. */
+export function gamepassPriceMinor(passId: string, robuxPrice: number, rateMinorPer1000Robux: number, pricing: GamepassPricing): number | null {
+  if (pricing.method === "custom") return pricing.prices[passId] ?? null;
+  return estimateGamepassPriceMinor(robuxPrice, rateMinorPer1000Robux);
+}
