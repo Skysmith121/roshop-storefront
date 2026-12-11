@@ -924,9 +924,10 @@ async function liveSupportPanel() {
   async function loadQueue() {
     try {
       const { chats, liveAvailable } = await api("/api/admin/support-live/queue");
-      queueBox.replaceChildren(!liveAvailable ? empty("Live chat is not available on this deployment.") : chats.length ? chats.map(c => h("div", { class: "ls-row" },
+      const view = !liveAvailable ? empty("Live chat is not available on this deployment.") : chats.length ? chats.map(c => h("div", { class: "ls-row" },
         h("div", {}, h("b", {}, c.customer || "Customer"), h("div", { class: "muted small" }, `Started ${since(c.createdAt)}${c.agent ? " · " + c.agent : ""}`)),
-        h("span", { class: "row" }, statusBadge(c.status === "active" ? "processing" : "pending"), h("button", { class: "button sm", type: "button", onclick: () => openAgentChat(c.id, c.customer) }, c.status === "active" ? "Open" : "Join chat")))) : empty("No one is waiting right now."));
+        h("span", { class: "row" }, statusBadge(c.status === "active" ? "processing" : "pending"), h("button", { class: "button sm", type: "button", onclick: () => openAgentChat(c.id, c.customer) }, c.status === "active" ? "Open" : "Join chat")))) : empty("No one is waiting right now.");
+      queueBox.replaceChildren(...[view].flat());   // one node or a list of rows; a bare array would be rendered as text
     } catch (e) { queueBox.replaceChildren(h("div", { class: "notice err" }, e.message)); }
   }
   refresh.addEventListener("click", loadQueue); await loadQueue();

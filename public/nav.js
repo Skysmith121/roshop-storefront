@@ -37,6 +37,8 @@ export function icon(name, cls = "") {
 
 const ROLE = { customer: "Customer", shop_owner: "Shop Owner", platform_owner: "Platform Owner" };
 export const roleName = r => ROLE[r] || "Customer";
+/** What the account pill and dropdown header show: the staff designation sent by /api/auth/me, otherwise the account role. Display only. */
+const accountLabel = (me, platformStaff) => platformStaff?.label || roleName(me.role);
 const countText = n => n > 99 ? "99+" : String(n);
 const current = (path, href) => path === href || (href !== "/" && path.startsWith(href));
 const avatar = (me, big) => h("span", { class: "avatar" + (big ? " lg" : ""), "aria-hidden": "true" }, String(me?.username || "?").charAt(0).toUpperCase());
@@ -68,7 +70,7 @@ export function buildAccountMenu({ me, path, unread, cartCount, staff, platformS
     : [h("a", { href: "/login", class: "nav-login" }, icon("login"), "Log in"), h("a", { href: "/register", class: "cta" }, h("span", { class: "nav-label" }, "Sign up"))];
   return nodesOnly([
     me && h("div", { class: "nav-head" }, avatar(me, true),
-      h("div", { class: "nav-who" }, h("b", { class: "nav-name" }, me.username), h("span", { class: "role-chip" }, icon("user"), roleName(me.role)))),
+      h("div", { class: "nav-who" }, h("b", { class: "nav-name" }, me.username), h("span", { class: "role-chip" }, icon("user"), accountLabel(me, platformStaff)))),
     h("div", { class: "nav-group", role: "group", "aria-label": "Customer" }, customer),
     h("div", { class: "nav-group", role: "group", "aria-label": "Shop and marketplace" }, shop),
     h("div", { class: "nav-group", role: "group", "aria-label": "More" }, misc),
@@ -76,9 +78,9 @@ export function buildAccountMenu({ me, path, unread, cartCount, staff, platformS
 }
 
 /** Contents of the account pill button (#menu-btn): avatar, name, role, then the CSS chevron. */
-export function buildAccountPill({ me }) {
+export function buildAccountPill({ me, platformStaff }) {
   if (!me) return [icon("user", "pill-ico"), h("span", { class: "pill-text" }, h("b", { class: "pill-name" }, "Menu"))];
-  return [avatar(me, false), h("span", { class: "pill-text" }, h("b", { class: "pill-name" }, me.username), h("span", { class: "pill-role" }, roleName(me.role)))];
+  return [avatar(me, false), h("span", { class: "pill-text" }, h("b", { class: "pill-name" }, me.username), h("span", { class: "pill-role" }, accountLabel(me, platformStaff)))];
 }
 
 /** Bell button contents: icon plus the unread badge when there is something unread. */
