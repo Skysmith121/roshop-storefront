@@ -474,9 +474,34 @@ async function accountPage() {
     h("button", { class: "button ghost", onclick: async () => { await api("/api/auth/logout", { method: "POST", body: {} }); state.me = null; state.staff = null; state.platformStaff = null; go("/"); } }, "Log out")));
 }
 
+/* ---------- /apply: seller onboarding page (visual layer only; the questions, validation and API calls are unchanged) ---------- */
+const APPLY_HINTS = {
+  shopName: "e.g. Nova Robux Hub",
+  category: "",
+  description: "Tell buyers who you are, how you work and what makes your shop reliable…",
+  productsOverview: "e.g. Robux via Plus and In-Game Gifting for popular experiences",
+  contactDetails: "Discord or email, or type “skip”"
+};
+const applyBadge = () => h("span", { class: "apply-badge" }, icon("bag"), "Seller Application");
+function applyGate() {
+  const next = encodeURIComponent(location.pathname);
+  const point = (ico, title, text) => h("li", {}, h("span", { class: "lp-ti" }, icon(ico, "lp-i lg")), h("div", {}, h("b", {}, title), h("span", {}, text)));
+  show(h("div", { class: "section apply-gate-wrap" }, h("section", { class: "apply-gate", "aria-labelledby": "gate-h" },
+    applyBadge(),
+    h("h1", { id: "gate-h" }, "Log in to apply for a shop"),
+    h("p", { class: "lead muted" }, "You need a RoShop StoreFront account to apply for a shop and manage it afterwards. Log in or create an account and you’ll come straight back here."),
+    h("ul", { class: "apply-points", "aria-label": "Selling on RoShop" },
+      point("bag", "Robux via Plus & In-Game Gifting", "Sell the two offerings buyers look for."),
+      point("shield", "Platform-reviewed applications", "Every shop is checked before it goes public."),
+      point("settings", "Built-in order tracking & storefront tools", "Manage orders and your shop from one dashboard.")),
+    h("div", { class: "apply-actions" },
+      h("a", { class: "button lg", href: "/login?next=" + next }, "Log in"),
+      h("a", { class: "button ghost lg", href: "/register?next=" + next }, "Create account")))));
+}
+
 /* ---------- built-in rule-based application assistant (no external AI) ---------- */
 async function applyPage(ref) {
-  if (!state.me) return needLogin();
+  if (!state.me) return applyGate();
   const startedAt = Date.now();
   const steps = STEPS;
   const ans = {}; let i = 0, editing = null, existing = null;
@@ -485,15 +510,34 @@ async function applyPage(ref) {
     if (!existing) return show(h("div", { class: "section stack narrow" }, h("div", { class: "notice" }, "That application cannot be edited."), h("a", { class: "button", href: "/account" }, "Back to account")));
     Object.assign(ans, { shopName: existing.shop_name, category: existing.category, description: existing.description, productsOverview: existing.products_overview, contactDetails: existing.contact_details }); i = steps.length;
   }
-  const log = h("div", { class: "chat", role: "log", "aria-live": "polite" }), input = h("div", { class: "stack" });
+  const log = h("div", { class: "chat", role: "log", "aria-live": "polite", "aria-label": "Application conversation" }), input = h("div", { class: "stack" });
+  let submitted = false;
+  const progLabel = h("span", { class: "apply-prog-label" }), progBar = h("ol", { class: "apply-prog-bar", "aria-hidden": "true" }, steps.map(() => h("li", {})));
+  const progress = h("div", { class: "apply-prog" }, progLabel, progBar);
+  const restartBtn = h("button", { class: "button ghost sm", type: "button", onclick: () => restart() }, "Restart");
+  // Progress follows the existing step index: "Step n of N" while answering, then Review, then Submitted.
+  function sync() {
+    const n = steps.length, reviewing = i >= n;
+    progLabel.textContent = submitted ? "Submitted" : reviewing ? "Review & submit" : `Step ${i + 1} of ${n} · ${steps[i].name}`;
+    [...progBar.children].forEach((li, k) => { li.className = submitted || reviewing || k < i ? "done" : k === i ? "current" : ""; });
+    restartBtn.hidden = submitted;
+  }
+  function restart() {
+    if (existing) { state.render(); return; }   // a resubmission reloads the saved application
+    for (const k of Object.keys(ans)) delete ans[k];
+    i = 0; editing = null; log.replaceChildren(); ask();
+  }
   const bot = t => { log.append(h("div", { class: "bubble bot" }, t)); log.scrollTop = log.scrollHeight; };
   const me = t => { log.append(h("div", { class: "bubble me" }, t)); log.scrollTop = log.scrollHeight; };
   const validate = validateAnswer;
   function ask() {
     if (i >= steps.length) return review();
-    const st = steps[i]; bot(st.ask); input.replaceChildren();
+    const st = steps[i]; bot(st.ask); input.replaceChildren(); sync();
     if (st.type === "choice") return input.append(h("div", { class: "chips choice", role: "group", "aria-label": st.name }, st.options.map(c => h("button", { class: "chip", type: "button", title: st.display ? st.display(c) : null, "aria-pressed": editing ? String(ans[st.key] === c) : null, onclick: () => answer(c) }, c))));
-    const ctl = st.type === "long" ? h("textarea", { "aria-label": st.name, maxlength: st.max }) : h("input", { "aria-label": st.name, maxlength: st.max, autocomplete: "off" });
+    const hint = APPLY_HINTS[st.key] || "";
+    const ctl = st.type === "long" ? h("textarea", { "aria-label": st.name, maxlength: st.max, placeholder: hint, rows: "4" }) : h("input", { "aria-label": st.name, maxlength: st.max, autocomplete: "off", placeholder: hint, enterkeyhint: "send" });
+    // Enter sends (Shift+Enter adds a new line in the longer answers); a text input already submits its form on Enter.
+    if (st.type === "long") ctl.addEventListener("keydown", e => { if (e.key === "Enter" && !e.shiftKey && !e.isComposing) { e.preventDefault(); answer(ctl.value); } });
     if (ans[st.key] && editing) ctl.value = ans[st.key];
     input.append(h("form", { class: "stack", onsubmit: e => { e.preventDefault(); answer(ctl.value); } }, ctl, h("button", { class: "button", type: "submit" }, "Send")));
     ctl.focus({ preventScroll: true });
@@ -506,6 +550,7 @@ async function applyPage(ref) {
     ask();
   }
   function review() {
+    sync();
     bot(existing ? `Here is your updated application. The reviewer asked: “${existing.review_note}”. Check everything, then resubmit.` : "That's everything! Please review your application. Nothing is sent until you confirm.");
     const msg = h("p", { class: "form-msg", role: "status", "aria-live": "polite" });
     const submit = h("button", { class: "button", onclick: async e => {
@@ -514,12 +559,27 @@ async function applyPage(ref) {
         const body = { ...ans, website: "", elapsed: Date.now() - startedAt };
         const r = await api(existing ? `/api/applications/${ref}/resubmit` : "/api/applications", { method: "POST", body });
         input.replaceChildren(h("div", { class: "notice good" }, h("b", {}, "Application saved ✔"), h("p", {}, "Your tracking reference is ", h("b", {}, r.trackingReference), ". Status: Pending Approval. The Platform Owner will review it; check progress anytime in your account."), h("a", { class: "button", href: "/account" }, "View my applications")));
-        bot("Done! Good luck with your shop.");
+        bot("Done! Good luck with your shop."); submitted = true; sync();
       } catch (err) { msg.className = "form-msg err"; msg.textContent = err.message; e.target.disabled = false; }
     } }, existing ? "Resubmit application" : "Confirm and submit");
     input.replaceChildren(h("div", { class: "summary panel" }, steps.map(st => h("div", {}, h("b", {}, st.name), h("span", {}, showAnswer(st, ans[st.key]) || "—"), h("button", { class: "button sm ghost", onclick: () => { editing = true; i = steps.indexOf(st); ask(); } }, "Edit")))), submit, msg);
   }
-  show(h("div", { class: "section stack narrow" }, h("h1", {}, existing ? "Update your application" : "Open a shop"), h("p", { class: "muted" }, "Our assistant will guide you. Applications are reviewed by the platform before a shop goes public."), h("div", { class: "panel" }, log, input)));
+  const next = (n, title, text) => h("li", {}, h("span", { class: "apply-n", "aria-hidden": "true" }, String(n)), h("div", {}, h("b", {}, title), h("span", {}, text)));
+  show(h("div", { class: "section apply" },
+    h("header", { class: "apply-head" }, applyBadge(),
+      h("h1", {}, existing ? "Update your application" : "Open a shop"),
+      h("p", { class: "lead muted" }, "Our assistant will guide you. Applications are reviewed by the platform before a shop goes public.")),
+    h("div", { class: "apply-grid" },
+      h("section", { class: "apply-card", "aria-label": "Shop application assistant" },
+        h("div", { class: "apply-card-head" },
+          h("div", { class: "apply-id" }, h("span", { class: "apply-avatar", "aria-hidden": "true" }, icon("bolt")), h("div", {}, h("b", {}, "RoShop Assistant"), h("span", { class: "apply-sub" }, "Guided shop application"))),
+          restartBtn),
+        progress, log, input),
+      h("aside", { class: "apply-next", "aria-labelledby": "next-h" }, h("h2", { id: "next-h" }, "What happens next"),
+        h("ol", {},
+          next(1, "Answer quick shop details", "Name, offering, description and contact."),
+          next(2, "Platform review before going public", "The Platform Owner checks every application."),
+          next(3, "Configure offerings & open your shop", "Set up your storefront once approved."))))));
   ask();
 }
 
